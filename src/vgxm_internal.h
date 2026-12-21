@@ -193,6 +193,7 @@ typedef struct {
     uint32_t             pass_w;
     uint32_t             pass_h;
     const VgxmPipeline  *bound_pipe;
+    bool                 display_pass_rendered;
 
     /* Deferred GPU destruction ring */
     VgxmDeferredItem    *defer_ring[VGXM_DEFER_SLOTS];

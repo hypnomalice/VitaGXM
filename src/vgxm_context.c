@@ -341,6 +341,7 @@ VgxmResult vgxm_begin_frame(void) {
     if (g_vgxm.in_frame) return VGXM_ERR_INVALID_ARG;
 
     g_vgxm.in_frame = true;
+    g_vgxm.display_pass_rendered = false;
     g_vgxm.frame_start_us = sceKernelGetProcessTimeWide();
     g_vgxm.transient_slot = (uint32_t)(g_vgxm.stats.frame_index % VGXM_FB_COUNT);
     g_vgxm.transient_offset = 0u;
@@ -363,22 +364,26 @@ VgxmResult vgxm_end_frame(void) {
         vgxm_end_pass();
     }
 
-    sceGxmPadHeartbeat(&g_vgxm.fb_surf[g_vgxm.fb_back], g_vgxm.fb_sync[g_vgxm.fb_back]);
-
-    VgxmDisplayCallbackData cb;
-    cb.fb_addr = g_vgxm.fb_mem[g_vgxm.fb_back].ptr;
-
+    int rc = 0;
     uint64_t q0 = sceKernelGetProcessTimeWide();
-    int rc = sceGxmDisplayQueueAddEntry(g_vgxm.fb_sync[g_vgxm.fb_front],
+    uint64_t q1 = q0;
+    if (g_vgxm.display_pass_rendered) {
+        sceGxmPadHeartbeat(&g_vgxm.fb_surf[g_vgxm.fb_back], g_vgxm.fb_sync[g_vgxm.fb_back]);
+
+        VgxmDisplayCallbackData cb;
+        cb.fb_addr = g_vgxm.fb_mem[g_vgxm.fb_back].ptr;
+
+        rc = sceGxmDisplayQueueAddEntry(g_vgxm.fb_sync[g_vgxm.fb_front],
                                         g_vgxm.fb_sync[g_vgxm.fb_back],
                                         &cb);
-    uint64_t q1 = sceKernelGetProcessTimeWide();
-    if (rc < 0) {
-        g_vgxm.stats.display_errors++;
-    }
+        q1 = sceKernelGetProcessTimeWide();
+        if (rc < 0) {
+            g_vgxm.stats.display_errors++;
+        }
 
-    g_vgxm.fb_front = g_vgxm.fb_back;
-    g_vgxm.fb_back = (g_vgxm.fb_back + 1u) % VGXM_FB_COUNT;
+        g_vgxm.fb_front = g_vgxm.fb_back;
+        g_vgxm.fb_back = (g_vgxm.fb_back + 1u) % VGXM_FB_COUNT;
+    }
 
     uint64_t now = sceKernelGetProcessTimeWide();
     g_vgxm.stats.display_queue_ms = (float)(q1 - q0) * 0.001f;

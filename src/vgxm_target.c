@@ -236,6 +236,9 @@ VgxmResult vgxm_begin_pass(VgxmTarget *target, const VgxmClear *clear) {
     g_vgxm.pass_w = target ? target->width : VGXM_DISPLAY_WIDTH;
     g_vgxm.pass_h = target ? target->height : VGXM_DISPLAY_HEIGHT;
     g_vgxm.bound_pipe = NULL;
+    if (!target) {
+        g_vgxm.display_pass_rendered = true;
+    }
 
     vgxm_set_viewport(0.0f, 0.0f, (float)g_vgxm.pass_w, (float)g_vgxm.pass_h, 0.0f, 1.0f);
     vgxm_set_scissor(0u, 0u, g_vgxm.pass_w, g_vgxm.pass_h);

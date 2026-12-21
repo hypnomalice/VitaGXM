@@ -219,7 +219,12 @@ void vgxm_bind_texture(uint32_t unit, const VgxmTexture *tex);
 /** Bind a texture to a vertex texture unit (0..15, for vertex fetch / displacement). */
 void vgxm_bind_vertex_texture(uint32_t unit, const VgxmTexture *tex);
 
-/** Reserve the default uniform buffer for the currently bound vertex or fragment program. */
+/**
+ * Reserve a fresh default uniform buffer for the currently bound vertex or fragment program.
+ * Note (native SceGxm semantics): each reserve allocates a new uninitialized block in the ring,
+ * so write all active uniforms for that stage after reserving; if uniforms did not change on the
+ * same bound pipeline, skip reserving to reuse the previous uniform block.
+ */
 void *vgxm_reserve_vertex_uniforms(void);
 void *vgxm_reserve_fragment_uniforms(void);
 
