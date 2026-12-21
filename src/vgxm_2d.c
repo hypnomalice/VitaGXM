@@ -314,6 +314,10 @@ void vgxm_2d_end(void) {
     g_2d.in_batch = false;
 }
 
+bool vgxm_2d_is_initialized(void) {
+    return g_2d.initialized;
+}
+
 void vgxm_builtin_2d_shaders(const void **out_vs_gxp, size_t *out_vs_size,
                              const void **out_fs_gxp, size_t *out_fs_size) {
     if (out_vs_gxp)  *out_vs_gxp  = kVgxmBatch2DVertGxp;

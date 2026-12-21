@@ -45,6 +45,16 @@ void vgxm_get_stats(VgxmStats *out_stats);
  */
 VgxmResult vgxm_save_screenshot_bmp(const char *path);
 
+/** Populate VgxmIntroDesc with defaults (2.4s duration, skippable). */
+void vgxm_intro_desc_defaults(VgxmIntroDesc *desc);
+
+/**
+ * Play VitaGXM's optional built-in minimalist splash animation.
+ * Uses embedded pure-MIT 2D shaders and releases 100% of its temporary GPU memory before returning.
+ * Pass NULL for default settings. Call after vgxm_init() and outside vgxm_begin_frame().
+ */
+VgxmResult vgxm_play_intro(const VgxmIntroDesc *desc);
+
 /* =========================================================================
  * Render Targets (Offscreen FBOs) & Render Passes
  * ========================================================================= */

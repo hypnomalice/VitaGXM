@@ -1,4 +1,4 @@
-# VitaGXM 1.2 API Reference
+# VitaGXM 1.3 API Reference
 
 VitaGXM exposes three public headers under `include/vitagxm/`:
 - `<vitagxm/vitagxm.h>` (includes `vitagxm_types.h`) — Core 3D GPU lifecycle, targets, buffers, textures, shaders, pipelines, UBOs, dynamic state, and drawing.
@@ -20,8 +20,11 @@ void vgxm_wait_idle(void);
 void vgxm_set_vsync(bool enabled);
 void vgxm_get_stats(VgxmStats *out_stats);
 VgxmResult vgxm_save_screenshot_bmp(const char *path);
+void vgxm_intro_desc_defaults(VgxmIntroDesc *desc);
+VgxmResult vgxm_play_intro(const VgxmIntroDesc *desc);
 ```
 
+- **Opt-In Splash Intro (`vgxm_play_intro`):** Pass `NULL` for defaults (`2.4s`, skippable with face buttons or `START`). Renders a minimalist jet-black WipEout-inspired typographic splash using built-in pure-MIT 2D shaders and frees all temporary GPU resources before returning.
 - **Screenshots:** `vgxm_save_screenshot_bmp(path)` waits for GPU idle and writes the most recently presented `960x544` swapchain buffer to a top-down 24-bit BMP file safely during live rendering.
 
 - **Memory Pools:** `VgxmDesc.cdram_pool_bytes` (default `48 MiB`) and `lpddr_pool_bytes` (default `32 MiB`) back an **O(1) segregated-bin GPU allocator** with automatic `CDRAM → LPDDR` spillover and 4-frame deferred destruction.
@@ -178,4 +181,3 @@ Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,02
 - **Dear ImGui Renderer Backend:** [backends/imgui_impl_vitagxm.h](../backends/imgui_impl_vitagxm.h) / [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp) — Pure-MIT Dear ImGui renderer with zero `vitaGL` dependency.
 - **On-Device Shader Baker:** [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VGXMB0002`) — Compiles `ux0:data/vgxm_baker/in/*.cg` to `ux0:data/vgxm_baker/out/*.gxp` on a dev Vita so shipping games stay pure-MIT.
 - **Hardware Readback Self-Test:** [tests/hw_selftest/](../tests/hw_selftest/) (`VGXMT0001`) — Automated 12-path GPU pixel readback suite (`swizzle`, `P8_RGBA` palette swap, `RGBA16F` HDR, vertex+fragment UBOs, `vgxm_draw_instanced`, `4x MSAA`, `DXT1/3/5`, `PVRT4`, swizzled mipmaps `0..4`, vertex texture fetch, `>65K` non-indexed draws, `preserve_depth` + 120-frame leak-free allocator stress).
-- **VitaGXM vs vitaGL Benchmark:** [benchmarks/vitagxm_vs_vitagl/](../benchmarks/vitagxm_vs_vitagl/) — Reproducible 1,032-draw hardware benchmark.

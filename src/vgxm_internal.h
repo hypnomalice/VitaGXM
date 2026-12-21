@@ -280,6 +280,7 @@ void        vgxm_defer_flush_all(void);
 VgxmResult  vgxm_clear_init_builtin(void);
 void        vgxm_clear_shutdown(void);
 void        vgxm_clear_draw(const VgxmClear *clear);
+bool        vgxm_2d_is_initialized(void);
 
 SceGxmTextureAddrMode vgxm_to_gxm_wrap(VgxmWrap w);
 SceGxmTextureFilter   vgxm_to_gxm_filter(VgxmFilter f);

@@ -73,7 +73,7 @@ jobs:
           if(USE_SUBDIR)
               add_subdirectory("${VITAGXM_SRC}" vitagxm_sub)
           else()
-              find_package(VitaGXM 1.2 REQUIRED)
+              find_package(VitaGXM 1.3 REQUIRED)
           endif()
           vitagxm_pack_shaders(
               OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test.gxb"

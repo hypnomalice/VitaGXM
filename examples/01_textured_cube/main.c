@@ -102,6 +102,24 @@ int main(void) {
 
     vgxm_2d_init();
 
+    /* Optional built-in 3D spinning VitaGXM splash (press any face button or START to skip) */
+    {
+        VgxmIntroDesc idesc;
+        vgxm_intro_desc_defaults(&idesc);
+#ifdef VGXM_CAPTURE_INTRO
+        sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+        idesc.capture_bmp_path = "ux0:data/vitagxm_shots/00_intro_splash.bmp";
+#endif
+        vgxm_play_intro(&idesc);
+#ifdef VGXM_CAPTURE_INTRO
+        vgxm_wait_idle();
+        vgxm_2d_shutdown();
+        vgxm_shutdown();
+        if (log) fclose(log);
+        sceKernelExitProcess(0);
+#endif
+    }
+
     /* Load precompiled pure-MIT shader bank packed via vitagxm_pack_shaders() */
     VgxmBank   *bank    = vgxm_bank_load_file("app0:shaders.gxb");
     VgxmShader *cube_vs = vgxm_bank_get_shader(bank, "cube_v", VGXM_STAGE_VERTEX);

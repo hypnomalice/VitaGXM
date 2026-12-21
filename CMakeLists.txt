@@ -5,7 +5,7 @@ if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
-project(VitaGXM VERSION 1.2.0 LANGUAGES C)
+project(VitaGXM VERSION 1.3.0 LANGUAGES C)
 
 if(NOT VITA)
     message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
@@ -25,6 +25,7 @@ add_library(VitaGXM STATIC
     src/vgxm_shader.c
     src/vgxm_pipeline.c
     src/vgxm_2d.c
+    src/vgxm_intro.c
 )
 add_library(VitaGXM::VitaGXM ALIAS VitaGXM)
 
@@ -44,14 +45,18 @@ target_include_directories(VitaGXM
 
 target_compile_options(VitaGXM PRIVATE
     -Wall -Wextra -Wno-unused-parameter
+    -ffunction-sections -fdata-sections
     -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard
 )
+
+target_link_options(VitaGXM PUBLIC -Wl,--gc-sections)
 
 target_link_libraries(VitaGXM PUBLIC
     SceGxm_stub
     SceDisplay_stub
     SceKernelDmacMgr_stub
     SceSysmodule_stub
+    SceCtrl_stub
     SceLibKernel_stub
     m
 )

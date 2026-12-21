@@ -310,6 +310,13 @@ typedef struct {
     uint32_t validation_errors;  /* Validation warnings/errors reported in the frame */
 } VgxmStats;
 
+typedef struct {
+    float       duration_sec;      /* Total splash duration in seconds (default: 2.6f) */
+    bool        skippable;         /* Allow skipping with face buttons or START (default: true) */
+    const char *subtitle;          /* Optional custom subtitle (default: "NATIVE SCEGXM  -  PURE MIT") */
+    const char *capture_bmp_path;  /* Optional path to save peak splash frame (~55%) as 24-bit BMP */
+} VgxmIntroDesc;
+
 #ifdef __cplusplus
 }
 #endif

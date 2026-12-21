@@ -11,13 +11,27 @@
 >
 > **Built On:** [VitaSDK](https://github.com/vitasdk) (`vitasdk/vita-headers`, `vitasdk/vita-toolchain`) and its open-source PS Vita headers and stub libraries. See [THIRD_PARTY.md](THIRD_PARTY.md) for full attribution and license details.
 >
-> **100% Clean-Room & Anti-Slop Stance:** **VitaGXM contains ZERO code taken from `vitaGL` or `VitaRender`.** It is not an OpenGL wrapper or a license-laundered clone — it is an original, non-OpenGL native `SceGxm` C11 library written from scratch against VitaSDK's documented `SceGxm` headers. Stealing or laundering other developers' years of work through pure slop is an awful thing to do and hurts the entire homebrew community.
+> **100% Clean-Room Stance:** **VitaGXM contains ZERO code taken from `vitaGL` or `VitaRender`.** It is not an OpenGL wrapper or a license-laundered clone — it is an original, non-OpenGL native `SceGxm` C11 library written from scratch against VitaSDK's documented `SceGxm` headers. Stealing or laundering other developers' years of work through pure slop is an awful thing to do and hurts the entire homebrew community.
+
+---
+
+## Scope, Caveats & When to Use VitaGXM
+
+- **Not an OpenGL / `vitaGL` replacement:** VitaGXM is **not** meant to replace OpenGL or `vitaGL`, and existing OpenGL/GLES ports will not compile against it unchanged. It is an explicit, native `SceGxm` library (similar to `Citro3D` on the 3DS) intended specifically for **new ports, console decomps/recomps, emulators, custom engines, and native homebrew where targeting `SceGxm` directly is a better fit than emulating OpenGL**.
+- **Offline vs. on-device shader baking:** No open-source desktop `.cg -> .gxp` compiler exists for PowerVR SGX543 USSE bytecode yet. In **Pure-MIT mode** (`VITAGXM_ENABLE_RUNTIME_CG=OFF`, default), you write standard Vita `.cg` shaders, bake them **once** on your dev Vita with [tools/vgxm_shader_baker/](tools/vgxm_shader_baker/) into `.gxp` binaries, and pack them into a `.gxb` bank via `vitagxm_pack_shaders()`. End users then get a 100% MIT binary with instant startup, zero stutter, and **no `libshacccg.suprx` required**. If your port synthesizes shaders dynamically at runtime (e.g., GameCube TEV), opt into `VITAGXM_ENABLE_RUNTIME_CG=ON` + `vgxm_shader_from_cg_cached()` (see [THIRD_PARTY.md](THIRD_PARTY.md) for the `GPL-3.0` notice on that optional mode).
+- **Native `SceGxm` hardware rules:** `SceGxm` limits each render target to `<= 8` scenes per frame (validated & clamped by VitaGXM), and calling `vgxm_reserve_*_uniforms()` allocates a fresh uninitialized uniform block (write all active uniforms for that stage after reserving, or skip reserving if unchanged).
+
+👉 **New to VitaGXM? Start with the full step-by-step [Developer Workflow Guide (docs/WORKFLOW.md)](docs/WORKFLOW.md).**
 
 ---
 
 ## Real PS Vita Hardware Showcase (`960x544` Native Captures)
 
 Captured directly on retail PS Vita hardware via `vgxm_save_screenshot_bmp()` (100% pure-MIT builds, zero `vitaGL`, zero runtime `libshacccg.suprx`):
+
+**Built-In Opt-In Splash Intro (`vgxm_play_intro(NULL)` — 100% pure-MIT, skippable, zero permanent VRAM):**
+
+![VitaGXM Minimalist Splash Intro](docs/screenshots/00_intro_splash.png)
 
 | 01 — Textured Cube + Offscreen FBO PiP | 02 — Feature Stress (322 Draws + Swizzle Check) |
 |---|---|
@@ -28,24 +42,6 @@ Captured directly on retail PS Vita hardware via `vgxm_save_screenshot_bmp()` (1
 **05 — Official Pure-MIT Dear ImGui `v1.91.6` Backend (`backends/example_imgui/`, live FBO `ImGui::Image()` + Demo Window):**
 
 ![VitaGXM Dear ImGui Pure-MIT Demo](docs/screenshots/05_dear_imgui.png)
-
----
-
-## Hardware Benchmark: VitaGXM vs `vitaGL`
-
-Measured on a retail PlayStation Vita with identical locked clocks (**444 MHz ARM / 222 MHz Bus / 222 MHz GPU / 166 MHz Xbar**), `960x544`, VSync OFF, `32 MiB` CDRAM, `16 MiB` LPDDR, identical NEON matrix math, identical Cg shaders, and **1,032 draw calls/frame** (32 offscreen FBO cubes + 1,000 main-pass cubes, 180-frame steady-state average after 30 warmup frames). Full reproducible source: [benchmarks/vitagxm_vs_vitagl/](benchmarks/vitagxm_vs_vitagl/).
-
-| Metric (1,032 draws/frame) | **VitaGXM (Pure MIT)** | **vitaGL** | Comparison |
-|---|---:|---:|---|
-| **Uncapped FPS** (180-frame avg) | **267.71 FPS** | 169.31 FPS | **+58.1% (1.58x faster)** |
-| **Frame time** (`avg_frame_ms`) | **3.735 ms** | 5.906 ms | **-36.8% lower** |
-| **CPU draw submission** (`avg_submit_ms`) | **3.480 ms** | 5.780 ms | **-39.8% lower** |
-| **CPU cost per draw** (`us_per_draw`) | **3.373 us** | 5.601 us | **1.66x faster per draw** |
-| **Cold boot to frame 0** | **603.28 ms** | 948.16 ms | **-36.4% faster startup** |
-| **Newlib heap used** (`mallinfo().uordblks`) | **6 KiB** | 10,950 KiB | **~1,825x lower heap** |
-| **VPK size** | **80.3 KiB** | 412.0 KiB | **5.1x smaller VPK** |
-| **Runtime `libshacccg.suprx` needed** | **No** | Yes | Zero external runtime plugin |
-| **License** | **MIT** | GPL-3.0 / LGPL-3.0 stack | Permissive MIT |
 
 ---
 
@@ -67,7 +63,7 @@ Measured on a retail PlayStation Vita with identical locked clocks (**444 MHz AR
 
 ---
 
-## Features (`v1.2.0`)
+## Features (`v1.3.0`)
 
 - **100% pure MIT with zero external dependencies by default:** Links *only* stock VitaSDK stubs (`SceGxm_stub`, `SceDisplay_stub`, `SceKernelDmacMgr_stub`, `SceSysmodule_stub`, `SceLibKernel_stub`). Embedded pure-MIT clear and 2D shaders (source in [shaders/](shaders/)) let clears, 2D HUDs, Dear ImGui, and all 4 examples build and run out of the box with stock VitaSDK alone.
 - **Fast native submission:** Pass-level **driver state shadowing** (skips redundant program, texture, stream, depth, cull, stencil, bias, viewport, and scissor writes), **UBO binding** (`vgxm_bind_*_ubo`), and **pre-resolved `VgxmUniform` direct writes** (`vgxm_uniform_write_fast`).
@@ -80,16 +76,17 @@ Measured on a retail PlayStation Vita with identical locked clocks (**444 MHz AR
 - **Built-in 2D batcher & official Dear ImGui backend:** Pure-MIT `<vitagxm/vitagxm_2d.h>` batched quads/sprites + 5x7 ASCII debug font, plus [backends/imgui_impl_vitagxm.cpp](backends/imgui_impl_vitagxm.cpp) for drop-in Dear ImGui UI with zero `vitaGL`.
 - **NEON-accelerated math (`<vitagxm/vitagxm_math.h>`):** ARMv7 NEON 4x4 matrix multiply, vector transform, `[0, 1]` SceGxm projections, and 6-plane frustum culling.
 - **Precompiled `.gxb` shader banks + On-Device Shader Baker + optional cached runtime Cg:** Pack offline `.gxp` shaders via `vitagxm_pack_shaders()`, bake `.cg -> .gxp` once on a dev Vita with [tools/vgxm_shader_baker/](tools/vgxm_shader_baker/), or opt into `VITAGXM_ENABLE_RUNTIME_CG=ON` with 1-line hash-keyed disk caching (`vgxm_shader_from_cg_cached`).
+- **Opt-in minimalist splash intro (`vgxm_play_intro`):** 1-line built-in pure-MIT WipEout-inspired OLED splash (jet-black Swiss grid, registration crosshairs, telemetry ticks, and slanted anti-aliased `/// VITA [GXM]` wordmark), skippable by default, releases 100% of its temporary GPU memory before returning (and strips to 0 bytes via `--gc-sections` when unused).
 - **Safe tear-free screenshots & validation layer:** Built-in `vgxm_save_screenshot_bmp()` plus `-DVITAGXM_VALIDATION=ON` error callbacks catching `scenes_per_frame` overflow, index-source mismatches, out-of-bounds updates, and transient exhaustion loudly.
 
 ---
 
 ## Documentation & Companions
+- **[End-to-End Developer Workflow & Caveats (docs/WORKFLOW.md)](docs/WORKFLOW.md)** *(start here!)*
 - **[API Reference (docs/API.md)](docs/API.md)**
 - **[Migration Guide: `vitaGL` / `libvita2d` / raw `SceGxm` (docs/MIGRATION.md)](docs/MIGRATION.md)**
 - **[Official Dear ImGui Backend (backends/README.md)](backends/README.md)**
 - **[On-Device `.cg -> .gxp` Shader Baker (tools/vgxm_shader_baker/README.md)](tools/vgxm_shader_baker/README.md)**
-- **[VitaGXM vs vitaGL Benchmark (benchmarks/vitagxm_vs_vitagl/README.md)](benchmarks/vitagxm_vs_vitagl/README.md)**
 - **[Third-Party Credits & Licensing (THIRD_PARTY.md)](THIRD_PARTY.md)**
 
 ---
@@ -102,7 +99,7 @@ include(FetchContent)
 FetchContent_Declare(
     VitaGXM
     GIT_REPOSITORY https://github.com/hypnomalice/VitaGXM.git
-    GIT_TAG        v1.2.0
+    GIT_TAG        v1.3.0
 )
 FetchContent_MakeAvailable(VitaGXM)
 
@@ -124,7 +121,7 @@ cmake --install build
 ```
 Then in any Vita project:
 ```cmake
-find_package(VitaGXM 1.2 REQUIRED)
+find_package(VitaGXM 1.3 REQUIRED)
 target_link_libraries(my_vita_port PRIVATE VitaGXM::VitaGXM)
 ```
 
