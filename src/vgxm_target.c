@@ -296,7 +296,12 @@ VgxmResult vgxm_begin_pass(VgxmTarget *target, const VgxmClear *clear) {
         if (clear && (clear->clear_depth || clear->clear_stencil)) {
             if (clear->clear_depth) {
                 sceGxmDepthStencilSurfaceSetBackgroundDepth(ds, clear->depth);
-                hw_cleared_depth = true;
+                /*
+                 * PowerVR SGX543 skips flushing untouched tiles to memory even with
+                 * FORCE_STORE enabled. For sampleable depth targets (DF32M shadow maps),
+                 * fall through to the fullscreen depth-clear quad so every tile stores cleanly.
+                 */
+                hw_cleared_depth = !(target && target->depth_sampleable);
             }
             if (clear->clear_stencil) {
                 sceGxmDepthStencilSurfaceSetBackgroundStencil(ds, clear->stencil);

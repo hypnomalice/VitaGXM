@@ -15,27 +15,71 @@
 
 ---
 
-## Features (`v1.0.0`)
+## Real PS Vita Hardware Showcase (`960x544` Native Captures)
 
-- **100% pure MIT with zero external dependencies by default:** Links *only* stock VitaSDK stubs (`SceGxm_stub`, `SceDisplay_stub`, `SceKernelDmacMgr_stub`, `SceSysmodule_stub`, `SceLibKernel_stub`). Embedded pure-MIT clear and 2D shaders (source in [shaders/](shaders/)) let clears, 2D HUDs, and all 4 examples build and run out of the box with stock VitaSDK alone.
-- **Fast native submission:** Pass-level **driver state shadowing** (skips redundant program, texture, stream, depth, cull, stencil, bias, viewport, and scissor writes), **UBO binding** (`vgxm_bind_*_ubo`), and **pre-resolved `VgxmUniform` direct writes** (`vgxm_uniform_write_fast`).
-- **O(1) segregated-bin GPU allocator + hardware DMAC:** 24-bin CDRAM & LPDDR heaps with immediate physical coalescing, automatic `CDRAM → LPDDR` spillover, 4-frame deferred GPU destruction, and `sceDmacMemcpy` for large static transfers (`>= 16 KiB`).
-- **Static VBO/IBO + triple-buffered transient ring:** Fast CDRAM buffers (`vgxm_buffer_create`) plus zero-stall per-frame bump allocations (`vgxm_alloc_transient`) for dynamic geometry and UBOs.
-- **Complete texture & FBO support:**
-  - `RGBA8`, `RGB565`, `RGBA4444`, `RGBA5551`, `U8`, `L8A8`, `DXT1`, `DXT3`, `DXT5`, `PVRT2`, `PVRT4`, `P8_RGBA` (with dynamic `vgxm_texture_set_palette`), `RGBA16F`, and `R16F`.
-  - Automatic CPU **PowerVR SGX543 Morton swizzling** (hardware readback verified), `vgxm_texture_update_rect()`, and 2×2 box-filter `vgxm_texture_generate_mipmaps()`.
-  - Offscreen `VgxmTarget` FBOs supporting `RGBA8`, `RGB565`, `RGBA16F` (HDR), `R16F`, **depth-only sampleable `DF32M` shadow maps**, multi-scene `preserve_depth` persistence, hardware tile depth/stencil clears, and mid-pass scissored `vgxm_clear()`.
-- **Full GPU state & geometry:** Blend presets + custom `SceGxmBlendInfo` + per-channel `VgxmColorMask`, two-sided stencil, depth bias, wireframe/point modes, line width, instanced drawing (`vgxm_draw_instanced`), vertex textures, and >65K non-indexed draws.
-- **Built-in 2D sprite & debug font batcher (`<vitagxm/vitagxm_2d.h>`):** Pure-MIT batched quads/sprites (up to 1,024 quads/draw) + crisp 5×7 ASCII bitmap debug font (`vgxm_2d_printf`).
-- **NEON-accelerated math (`<vitagxm/vitagxm_math.h>`):** ARMv7 NEON 4×4 matrix multiply, vector transform, `[0, 1]` SceGxm projections, and 6-plane frustum culling.
-- **Precompiled `.gxb` shader banks + optional cached runtime Cg:** Pack offline `.gxp` shaders via `vitagxm_pack_shaders()`, or opt into `VITAGXM_ENABLE_RUNTIME_CG=ON` with 1-line hash-keyed disk caching (`vgxm_shader_from_cg_cached`).
-- **Validation layer (`-DVITAGXM_VALIDATION=ON`):** Optional error callback catching `scenes_per_frame` overflow, index-source mismatches, out-of-bounds updates, and transient exhaustion loudly.
+Captured directly on retail PS Vita hardware via `vgxm_save_screenshot_bmp()` (100% pure-MIT builds, zero `vitaGL`, zero runtime `libshacccg.suprx`):
+
+| 01 — Textured Cube + Offscreen FBO PiP | 02 — Feature Stress (321 Draws + Swizzle Check) |
+|---|---|
+| ![Textured Cube + Offscreen FBO](docs/screenshots/01_textured_cube.png) | ![Feature Stress](docs/screenshots/02_feature_stress.png) |
+| **03 — Two-Pass `DF32M` Shadow Mapping** | **04 — Pure-MIT 2D Batcher (808 Quads / 4 Draws)** |
+| ![Two-Pass Shadow Mapping](docs/screenshots/03_shadow_mapping.png) | ![2D Sprite Batcher](docs/screenshots/04_2d_sprites.png) |
 
 ---
 
-## Documentation
+## Hardware Benchmark: VitaGXM vs `vitaGL`
+
+Measured on a retail PlayStation Vita with identical locked clocks (**444 MHz ARM / 222 MHz Bus / 222 MHz GPU / 166 MHz Xbar**), `960x544`, VSync OFF, `32 MiB` CDRAM, `16 MiB` LPDDR, identical NEON matrix math, identical Cg shaders, and **1,032 draw calls/frame** (32 offscreen FBO cubes + 1,000 main-pass cubes, 180-frame steady-state average after 30 warmup frames). Full reproducible source: [benchmarks/vitagxm_vs_vitagl/](benchmarks/vitagxm_vs_vitagl/).
+
+| Metric (1,032 draws/frame) | **VitaGXM (Pure MIT)** | **vitaGL** | Comparison |
+|---|---:|---:|---|
+| **Uncapped FPS** (180-frame avg) | **267.71 FPS** | 169.31 FPS | **+58.1% (1.58x faster)** |
+| **Frame time** (`avg_frame_ms`) | **3.735 ms** | 5.906 ms | **-36.8% lower** |
+| **CPU draw submission** (`avg_submit_ms`) | **3.480 ms** | 5.780 ms | **-39.8% lower** |
+| **CPU cost per draw** (`us_per_draw`) | **3.373 us** | 5.601 us | **1.66x faster per draw** |
+| **Cold boot to frame 0** | **603.28 ms** | 948.16 ms | **-36.4% faster startup** |
+| **Newlib heap used** (`mallinfo().uordblks`) | **6 KiB** | 10,950 KiB | **~1,825x lower heap** |
+| **VPK size** | **80.3 KiB** | 412.0 KiB | **5.1x smaller VPK** |
+| **Runtime `libshacccg.suprx` needed** | **No** | Yes | Zero external runtime plugin |
+| **License** | **MIT** | GPL-3.0 / LGPL-3.0 stack | Permissive MIT |
+
+---
+
+## Hardware Self-Test Suite (`6/6 PASS` on Retail Vita)
+
+[tests/hw_selftest/](tests/hw_selftest/) (`VGXMT0001`) verifies core `SceGxm` paths via automated GPU pixel readback on real PS Vita hardware:
+- `TEST1_SWIZZLE`: PowerVR SGX543 Morton texture swizzle bit-order (`PASS`)
+- `TEST2_P8_PALETTE`: `VGXM_TEX_P8_RGBA` 8-bit indexed texture + live `vgxm_texture_set_palette()` swap (`PASS`)
+- `TEST3_RGBA16F_HDR`: `VGXM_COLOR_RGBA16F` offscreen FBO preserving HDR `>1.0` float values across passes (`PASS`)
+- `TEST4_UBOS`: Explicit vertex `BUFFER[0]` + fragment `BUFFER[0]` Uniform Buffer Objects (`PASS`)
+- `TEST5_INSTANCED`: `vgxm_draw_instanced()` with per-instance `SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT` stream (`PASS`)
+- `TEST6_MSAA_4X`: `4x MSAA` offscreen render target + hardware resolve (`PASS`)
+
+---
+
+## Features (`v1.1.0`)
+
+- **100% pure MIT with zero external dependencies by default:** Links *only* stock VitaSDK stubs (`SceGxm_stub`, `SceDisplay_stub`, `SceKernelDmacMgr_stub`, `SceSysmodule_stub`, `SceLibKernel_stub`). Embedded pure-MIT clear and 2D shaders (source in [shaders/](shaders/)) let clears, 2D HUDs, Dear ImGui, and all 4 examples build and run out of the box with stock VitaSDK alone.
+- **Fast native submission:** Pass-level **driver state shadowing** (skips redundant program, texture, stream, depth, cull, stencil, bias, viewport, and scissor writes), **UBO binding** (`vgxm_bind_*_ubo`), and **pre-resolved `VgxmUniform` direct writes** (`vgxm_uniform_write_fast`).
+- **O(1) segregated-bin GPU allocator + hardware DMAC:** 24-bin CDRAM & LPDDR heaps with immediate physical coalescing, automatic `CDRAM -> LPDDR` spillover, 4-frame deferred GPU destruction, and `sceDmacMemcpy` for large static transfers (`>= 16 KiB`).
+- **Static VBO/IBO + triple-buffered transient ring:** Fast CDRAM buffers (`vgxm_buffer_create`) plus zero-stall per-frame bump allocations (`vgxm_alloc_transient`) for dynamic geometry and UBOs.
+- **Complete texture & FBO support:**
+  - `RGBA8`, `RGB565`, `RGBA4444`, `RGBA5551`, `U8`, `L8A8`, `DXT1`, `DXT3`, `DXT5`, `PVRT2`, `PVRT4`, `P8_RGBA` (with dynamic `vgxm_texture_set_palette`), `RGBA16F`, and `R16F`.
+  - Automatic CPU **PowerVR SGX543 Morton swizzling**, `vgxm_texture_update_rect()`, and 2x2 box-filter `vgxm_texture_generate_mipmaps()`.
+  - Offscreen `VgxmTarget` FBOs supporting `RGBA8`, `RGB565`, `RGBA16F` (HDR), `R16F`, `4x MSAA`, **depth-only sampleable `DF32M` shadow maps** (with automatic full-tile depth clear on SGX543), multi-scene `preserve_depth` persistence, hardware tile depth/stencil clears, and mid-pass scissored `vgxm_clear()`.
+- **Built-in 2D batcher & official Dear ImGui backend:** Pure-MIT `<vitagxm/vitagxm_2d.h>` batched quads/sprites + 5x7 ASCII debug font, plus [backends/imgui_impl_vitagxm.cpp](backends/imgui_impl_vitagxm.cpp) for drop-in Dear ImGui UI with zero `vitaGL`.
+- **NEON-accelerated math (`<vitagxm/vitagxm_math.h>`):** ARMv7 NEON 4x4 matrix multiply, vector transform, `[0, 1]` SceGxm projections, and 6-plane frustum culling.
+- **Precompiled `.gxb` shader banks + On-Device Shader Baker + optional cached runtime Cg:** Pack offline `.gxp` shaders via `vitagxm_pack_shaders()`, bake `.cg -> .gxp` once on a dev Vita with [tools/vgxm_shader_baker/](tools/vgxm_shader_baker/), or opt into `VITAGXM_ENABLE_RUNTIME_CG=ON` with 1-line hash-keyed disk caching (`vgxm_shader_from_cg_cached`).
+- **Safe tear-free screenshots & validation layer:** Built-in `vgxm_save_screenshot_bmp()` plus `-DVITAGXM_VALIDATION=ON` error callbacks catching `scenes_per_frame` overflow, index-source mismatches, out-of-bounds updates, and transient exhaustion loudly.
+
+---
+
+## Documentation & Companions
 - **[API Reference (docs/API.md)](docs/API.md)**
 - **[Migration Guide: `vitaGL` / `libvita2d` / raw `SceGxm` (docs/MIGRATION.md)](docs/MIGRATION.md)**
+- **[Official Dear ImGui Backend (backends/README.md)](backends/README.md)**
+- **[On-Device `.cg -> .gxp` Shader Baker (tools/vgxm_shader_baker/README.md)](tools/vgxm_shader_baker/README.md)**
+- **[VitaGXM vs vitaGL Benchmark (benchmarks/vitagxm_vs_vitagl/README.md)](benchmarks/vitagxm_vs_vitagl/README.md)**
 - **[Third-Party Credits & Licensing (THIRD_PARTY.md)](THIRD_PARTY.md)**
 
 ---
@@ -48,7 +92,7 @@ include(FetchContent)
 FetchContent_Declare(
     VitaGXM
     GIT_REPOSITORY https://github.com/hypnomalice/VitaGXM.git
-    GIT_TAG        v1.0.0
+    GIT_TAG        v1.1.0
 )
 FetchContent_MakeAvailable(VitaGXM)
 
@@ -70,7 +114,7 @@ cmake --install build
 ```
 Then in any Vita project:
 ```cmake
-find_package(VitaGXM 1.0 REQUIRED)
+find_package(VitaGXM 1.1 REQUIRED)
 target_link_libraries(my_vita_port PRIVATE VitaGXM::VitaGXM)
 ```
 
@@ -78,10 +122,10 @@ target_link_libraries(my_vita_port PRIVATE VitaGXM::VitaGXM)
 
 ## Pure-MIT Examples
 
-All 4 examples build cleanly with stock VitaSDK alone (`VITAGXM_ENABLE_RUNTIME_CG=OFF`):
-1. **[examples/01_textured_cube](examples/01_textured_cube)** (`VGXM00001`): Swizzled textured 3D cube rendered into an offscreen `320×184` FBO and `960×544` swapchain with a live PiP quad and 2D HUD.
+All 4 examples build cleanly with stock VitaSDK alone (`VITAGXM_ENABLE_RUNTIME_CG=OFF`). Press `SELECT` in any demo to capture a `960x544` BMP to `ux0:data/vitagxm_shots/`, or `START` to exit:
+1. **[examples/01_textured_cube](examples/01_textured_cube)** (`VGXM00001`): Swizzled textured 3D cube rendered into an offscreen `320x184` FBO and `960x544` swapchain with a live PiP quad and 2D HUD.
 2. **[examples/02_feature_stress](examples/02_feature_stress)** (`VGXM00002`): Hardware self-test & stress benchmark verifying SGX543 Morton swizzling via GPU readback, `vgxm_texture_update_rect()` streaming, depth-only shadow FBO, stencil, wireframe, depth bias, per-channel color masks, mid-pass scissored clears, and 320+ draws/frame at locked 60 FPS.
-3. **[examples/03_shadow_mapping](examples/03_shadow_mapping)** (`VGXM00003`): Two-pass real-time shadow-mapped 3D scene (`512×512` `DF32M` shadow map + mipmapped swizzled floor & orbiting cubes).
+3. **[examples/03_shadow_mapping](examples/03_shadow_mapping)** (`VGXM00003`): Two-pass real-time shadow-mapped 3D scene (`512x512` `DF32M` shadow map + mipmapped swizzled floor & orbiting cubes).
 4. **[examples/04_2d_sprites](examples/04_2d_sprites)** (`VGXM00004`): Pure-MIT 2D scrolling tilemap + 250 animated sprites (800+ batched quads/frame) using `<vitagxm/vitagxm_2d.h>` with zero custom shaders.
 
 ```sh

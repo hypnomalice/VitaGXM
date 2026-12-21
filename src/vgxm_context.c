@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
+#include <stdio.h>
 
 #ifdef VITAGXM_HAS_RUNTIME_CG
 #include <vitashark.h>
@@ -430,6 +431,68 @@ void vgxm_set_vsync(bool enabled) {
 void vgxm_get_stats(VgxmStats *out_stats) {
     if (!out_stats) return;
     *out_stats = g_vgxm.last_stats;
+}
+
+VgxmResult vgxm_save_screenshot_bmp(const char *path) {
+    if (!g_vgxm.initialized || !path || !g_vgxm.fb_mem[g_vgxm.fb_front].ptr) {
+        return VGXM_ERR_NOT_INIT;
+    }
+    if (g_vgxm.in_pass) {
+        vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_save_screenshot_bmp", "call outside an active render pass");
+        return VGXM_ERR_INVALID_ARG;
+    }
+
+    vgxm_wait_idle();
+
+    const uint32_t w = VGXM_DISPLAY_WIDTH;
+    const uint32_t h = VGXM_DISPLAY_HEIGHT;
+    const uint32_t row_bytes = w * 3u;
+    const uint32_t img_bytes = row_bytes * h;
+    const uint32_t file_bytes = 54u + img_bytes;
+
+    uint8_t hdr[54];
+    memset(hdr, 0, sizeof(hdr));
+    hdr[0] = 'B'; hdr[1] = 'M';
+    memcpy(hdr + 2,  &file_bytes, 4);
+    uint32_t pix_off = 54u;
+    memcpy(hdr + 10, &pix_off, 4);
+    uint32_t dib_sz = 40u;
+    memcpy(hdr + 14, &dib_sz, 4);
+    int32_t bw = (int32_t)w;
+    int32_t bh = -(int32_t)h; /* Top-down BMP */
+    memcpy(hdr + 18, &bw, 4);
+    memcpy(hdr + 22, &bh, 4);
+    uint16_t planes = 1u, bpp = 24u;
+    memcpy(hdr + 26, &planes, 2);
+    memcpy(hdr + 28, &bpp, 2);
+    memcpy(hdr + 34, &img_bytes, 4);
+
+    FILE *f = fopen(path, "wb");
+    if (!f) return VGXM_ERR_IO;
+
+    uint8_t *row_buf = (uint8_t *)malloc(row_bytes);
+    if (!row_buf) {
+        fclose(f);
+        return VGXM_ERR_OUT_OF_MEMORY;
+    }
+
+    bool ok = (fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr));
+    const uint32_t *fb = (const uint32_t *)g_vgxm.fb_mem[g_vgxm.fb_front].ptr;
+    for (uint32_t y = 0; ok && y < h; ++y) {
+        const uint32_t *src = fb + (size_t)y * VGXM_DISPLAY_STRIDE;
+        uint8_t *dst = row_buf;
+        for (uint32_t x = 0; x < w; ++x) {
+            uint32_t p = src[x]; /* A8B8G8R8 */
+            *dst++ = (uint8_t)((p >> 16) & 0xFFu); /* B */
+            *dst++ = (uint8_t)((p >>  8) & 0xFFu); /* G */
+            *dst++ = (uint8_t)( p        & 0xFFu); /* R */
+        }
+        ok = (fwrite(row_buf, 1, row_bytes, f) == row_bytes);
+    }
+
+    free(row_buf);
+    fclose(f);
+    return ok ? VGXM_OK : VGXM_ERR_IO;
 }
 
 SceGxmContext *vgxm_raw_context(void) {

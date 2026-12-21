@@ -41,7 +41,13 @@ jobs:
           test -f build/examples/03_shadow_mapping/VitaGXM_Shadow.vpk
           test -f build/examples/04_2d_sprites/VitaGXM_2DSprites.vpk
 
-      - name: Consumer integration test (find_package + add_subdirectory)
+      - name: Compile-check Dear ImGui pure-MIT backend
+        run: |
+          "$VITASDK/bin/arm-vita-eabi-g++" -std=c++17 -O2 -Wall -Wextra -Werror \
+            -Iinclude -Itests/imgui_compile_check \
+            -c backends/imgui_impl_vitagxm.cpp -o /tmp/imgui_impl_vitagxm.o
+
+      - name: Consumer integration test (find_package + add_subdirectory + shader packing)
         run: |
           mkdir -p /tmp/consumer-src
           cat > /tmp/consumer-src/main.c <<'EOF'
@@ -63,14 +69,21 @@ jobs:
           if(USE_SUBDIR)
               add_subdirectory("${VITAGXM_SRC}" vitagxm_sub)
           else()
-              find_package(VitaGXM 1.0 REQUIRED)
+              find_package(VitaGXM 1.1 REQUIRED)
           endif()
+          vitagxm_pack_shaders(
+              OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test.gxb"
+              SHADERS "${VITAGXM_SRC}/examples/01_textured_cube/shaders/cube_v.gxp"
+          )
+          add_custom_target(pack_test DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/test.gxb")
           add_executable(app main.c)
+          add_dependencies(app pack_test)
           target_link_libraries(app PRIVATE VitaGXM::VitaGXM)
           EOF
 
           cmake -S /tmp/consumer-src -B /tmp/consumer-find \
-            -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake"
+            -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
+            -DVITAGXM_SRC="$PWD"
           cmake --build /tmp/consumer-find -j"$(nproc)"
 
           cmake -S /tmp/consumer-src -B /tmp/consumer-sub \

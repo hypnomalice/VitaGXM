@@ -313,3 +313,11 @@ void vgxm_2d_end(void) {
     vgxm_2d_flush();
     g_2d.in_batch = false;
 }
+
+void vgxm_builtin_2d_shaders(const void **out_vs_gxp, size_t *out_vs_size,
+                             const void **out_fs_gxp, size_t *out_fs_size) {
+    if (out_vs_gxp)  *out_vs_gxp  = kVgxmBatch2DVertGxp;
+    if (out_vs_size) *out_vs_size = sizeof(kVgxmBatch2DVertGxp);
+    if (out_fs_gxp)  *out_fs_gxp  = kVgxmBatch2DFragGxp;
+    if (out_fs_size) *out_fs_size = sizeof(kVgxmBatch2DFragGxp);
+}

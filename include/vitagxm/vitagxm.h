@@ -39,6 +39,12 @@ void vgxm_set_vsync(bool enabled);
 /** Copy the latest frame telemetry and GPU pool usage statistics. */
 void vgxm_get_stats(VgxmStats *out_stats);
 
+/**
+ * Save the most recently presented 960x544 swapchain framebuffer to a 24-bit BMP file.
+ * Waits for GPU idle first so the capture is tear-free and safe during live rendering.
+ */
+VgxmResult vgxm_save_screenshot_bmp(const char *path);
+
 /* =========================================================================
  * Render Targets (Offscreen FBOs) & Render Passes
  * ========================================================================= */

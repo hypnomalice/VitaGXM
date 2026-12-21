@@ -1,4 +1,4 @@
-# VitaGXM 1.0 API Reference
+# VitaGXM 1.1 API Reference
 
 VitaGXM exposes three public headers under `include/vitagxm/`:
 - `<vitagxm/vitagxm.h>` (includes `vitagxm_types.h`) — Core 3D GPU lifecycle, targets, buffers, textures, shaders, pipelines, UBOs, dynamic state, and drawing.
@@ -19,7 +19,10 @@ VgxmResult vgxm_end_frame(void);
 void vgxm_wait_idle(void);
 void vgxm_set_vsync(bool enabled);
 void vgxm_get_stats(VgxmStats *out_stats);
+VgxmResult vgxm_save_screenshot_bmp(const char *path);
 ```
+
+- **Screenshots:** `vgxm_save_screenshot_bmp(path)` waits for GPU idle and writes the most recently presented `960x544` swapchain buffer to a top-down 24-bit BMP file safely during live rendering.
 
 - **Memory Pools:** `VgxmDesc.cdram_pool_bytes` (default `48 MiB`) and `lpddr_pool_bytes` (default `32 MiB`) back an **O(1) segregated-bin GPU allocator** with automatic `CDRAM → LPDDR` spillover and 4-frame deferred destruction.
 - **Validation:** Build with `-DVITAGXM_VALIDATION=ON` and register `vgxm_set_error_callback()` to receive explicit diagnostics for `scenes_per_frame` overflow, index-type mismatches, transient ring exhaustion, and out-of-pass draws.
@@ -162,6 +165,17 @@ void vgxm_2d_text(float x, float y, float scale, uint32_t abgr, const char *text
 void vgxm_2d_printf(float x, float y, float scale, uint32_t abgr, const char *fmt, ...);
 void vgxm_2d_flush(void);
 void vgxm_2d_end(void);
+void vgxm_builtin_2d_shaders(const void **out_vs_gxp, size_t *out_vs_size,
+                             const void **out_fs_gxp, size_t *out_fs_size);
 ```
 
-Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,024 quads per texture into a single draw call.
+Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,024 quads per texture into a single draw call. `vgxm_builtin_2d_shaders()` exposes the embedded 2D bytecode for custom UI backends such as [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp).
+
+---
+
+## 8. Companion Backends, Tools & Verification
+
+- **Dear ImGui Renderer Backend:** [backends/imgui_impl_vitagxm.h](../backends/imgui_impl_vitagxm.h) / [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp) — Pure-MIT Dear ImGui renderer with zero `vitaGL` dependency.
+- **On-Device Shader Baker:** [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VGXMB0002`) — Compiles `ux0:data/vgxm_baker/in/*.cg` to `ux0:data/vgxm_baker/out/*.gxp` on a dev Vita so shipping games stay pure-MIT.
+- **Hardware Readback Self-Test:** [tests/hw_selftest/](../tests/hw_selftest/) (`VGXMT0001`) — Automated 6-path GPU pixel readback suite (`swizzle`, `P8_RGBA` palette swap, `RGBA16F` HDR, vertex+fragment UBOs, `vgxm_draw_instanced`, `4x MSAA`).
+- **VitaGXM vs vitaGL Benchmark:** [benchmarks/vitagxm_vs_vitagl/](../benchmarks/vitagxm_vs_vitagl/) — Reproducible 1,032-draw hardware benchmark.

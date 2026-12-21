@@ -102,6 +102,7 @@ int main(void) {
     float scroll = 0.0f;
     for (uint32_t frame = 0; ; ++frame) {
         SceCtrlData ctrl;
+        memset(&ctrl, 0, sizeof(ctrl));
         if (sceCtrlPeekBufferPositive(0, &ctrl, 1) > 0 && (ctrl.buttons & SCE_CTRL_START)) break;
 
         scroll += 1.5f;
@@ -128,15 +129,16 @@ int main(void) {
             sprites[i].y += sprites[i].vy;
             if (sprites[i].x < 0.0f || sprites[i].x + sprites[i].size > 960.0f) sprites[i].vx = -sprites[i].vx;
             if (sprites[i].y < 0.0f || sprites[i].y + sprites[i].size > 544.0f) sprites[i].vy = -sprites[i].vy;
-            float u0 = (float)(sprites[i].tile & 3u) * 0.25f;
+            float u0 = (float)(sprites[i].tile & 3u) * 0.25f + (1.0f / 128.0f);
+            float u1 = (float)((sprites[i].tile & 3u) + 1u) * 0.25f - (1.0f / 128.0f);
             vgxm_2d_sprite(atlas, sprites[i].x, sprites[i].y, sprites[i].size, sprites[i].size,
-                           u0, 0.5f, u0 + 0.25f, 1.0f, sprites[i].col);
+                           u0, 0.5f + (1.0f / 64.0f), u1, 1.0f - (1.0f / 64.0f), sprites[i].col);
         }
 
         VgxmStats st;
         vgxm_get_stats(&st);
         vgxm_2d_rect(16.0f, 16.0f, 470.0f, 64.0f, vgxm_rgba8(6, 10, 18, 210));
-        vgxm_2d_printf(28.0f, 24.0f, 2.0f, vgxm_rgba8(120, 245, 190, 255), "VITAGXM 1.0 2D BATCHER");
+        vgxm_2d_printf(28.0f, 24.0f, 2.0f, vgxm_rgba8(120, 245, 190, 255), "VITAGXM 1.1 2D BATCHER");
         vgxm_2d_printf(28.0f, 52.0f, 1.5f, vgxm_rgba8(230, 238, 248, 255),
                        "QUADS:808  DRAWS:%u  CPU:%.2fMS  ERR:%u",
                        st.draws, st.frame_cpu_ms, st.display_errors);
@@ -144,6 +146,18 @@ int main(void) {
 
         vgxm_end_pass();
         vgxm_end_frame();
+
+#ifdef VGXM_AUTO_SCREENSHOT
+        if (frame == 90u) {
+            sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+            vgxm_save_screenshot_bmp("ux0:data/vitagxm_shots/04_2d_sprites.bmp");
+            break;
+        }
+#endif
+        if (ctrl.buttons & SCE_CTRL_SELECT) {
+            sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+            vgxm_save_screenshot_bmp("ux0:data/vitagxm_shots/04_2d_sprites.bmp");
+        }
 
         if (log && frame > 0 && (frame % 60u) == 0u) {
             vgxm_get_stats(&st);

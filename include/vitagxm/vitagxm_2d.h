@@ -51,6 +51,14 @@ void vgxm_2d_flush(void);
 /** Flush and finish the 2D overlay batch. */
 void vgxm_2d_end(void);
 
+/**
+ * Access VitaGXM's embedded pure-MIT 2D batch shader bytecode (.gxp).
+ * Useful for custom 2D/UI renderers (such as backends/imgui_impl_vitagxm.cpp)
+ * without requiring external shader files or runtime Cg compilation.
+ */
+void vgxm_builtin_2d_shaders(const void **out_vs_gxp, size_t *out_vs_size,
+                             const void **out_fs_gxp, size_t *out_fs_size);
+
 #ifdef __cplusplus
 }
 #endif

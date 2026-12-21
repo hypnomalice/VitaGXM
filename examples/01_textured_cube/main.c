@@ -161,6 +161,7 @@ int main(void) {
     float angle = 0.0f;
     for (uint32_t frame = 0; ; ++frame) {
         SceCtrlData ctrl;
+        memset(&ctrl, 0, sizeof(ctrl));
         if (sceCtrlPeekBufferPositive(0, &ctrl, 1) > 0 && (ctrl.buttons & SCE_CTRL_START)) {
             break;
         }
@@ -227,7 +228,7 @@ int main(void) {
         vgxm_get_stats(&st);
         vgxm_2d_begin();
         vgxm_2d_rect(16.0f, 16.0f, 430.0f, 64.0f, vgxm_rgba8(10, 14, 24, 195));
-        vgxm_2d_printf(28.0f, 26.0f, 2.0f, vgxm_rgba8(120, 225, 255, 255), "VITAGXM 0.2 (PURE MIT)");
+        vgxm_2d_printf(28.0f, 26.0f, 2.0f, vgxm_rgba8(120, 225, 255, 255), "VITAGXM 1.1 (PURE MIT)");
         vgxm_2d_printf(28.0f, 52.0f, 1.5f, vgxm_rgba8(230, 235, 245, 255),
                        "FRAME %llu  CPU %.2fMS  CDRAM %uKB",
                        (unsigned long long)st.frame_index, st.frame_cpu_ms, st.cdram_used_bytes / 1024u);
@@ -235,6 +236,18 @@ int main(void) {
 
         vgxm_end_pass();
         vgxm_end_frame();
+
+#ifdef VGXM_AUTO_SCREENSHOT
+        if (frame == 90u) {
+            sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+            vgxm_save_screenshot_bmp("ux0:data/vitagxm_shots/01_textured_cube.bmp");
+            break;
+        }
+#endif
+        if (ctrl.buttons & SCE_CTRL_SELECT) {
+            sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+            vgxm_save_screenshot_bmp("ux0:data/vitagxm_shots/01_textured_cube.bmp");
+        }
 
         if (log && frame > 0 && (frame % 60u) == 0u) {
             vgxm_get_stats(&st);

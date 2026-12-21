@@ -2,10 +2,11 @@
 # Pack precompiled PS Vita .gxp shaders into a VitaGXM binary shader bank (.gxb).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
-set(_VITAGXM_PACK_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/../tools/vgxm_pack_bank.py")
-if(NOT EXISTS "${_VITAGXM_PACK_SCRIPT}")
-    set(_VITAGXM_PACK_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/vgxm_pack_bank.py")
+set(_vgxm_pack_candidate "${CMAKE_CURRENT_LIST_DIR}/../tools/vgxm_pack_bank.py")
+if(NOT EXISTS "${_vgxm_pack_candidate}")
+    set(_vgxm_pack_candidate "${CMAKE_CURRENT_LIST_DIR}/vgxm_pack_bank.py")
 endif()
+set(_VITAGXM_PACK_SCRIPT "${_vgxm_pack_candidate}" CACHE INTERNAL "Path to vgxm_pack_bank.py" FORCE)
 
 function(vitagxm_pack_shaders)
     cmake_parse_arguments(ARG "" "OUTPUT" "SHADERS" ${ARGN})

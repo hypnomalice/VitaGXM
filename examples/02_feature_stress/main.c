@@ -238,6 +238,7 @@ int main(void) {
     float t = 0.0f;
     for (uint32_t frame = 0; ; ++frame) {
         SceCtrlData ctrl;
+        memset(&ctrl, 0, sizeof(ctrl));
         if (sceCtrlPeekBufferPositive(0, &ctrl, 1) > 0 && (ctrl.buttons & SCE_CTRL_START)) break;
 
         t += 0.02f;
@@ -358,7 +359,7 @@ int main(void) {
         vgxm_2d_begin();
         vgxm_2d_rect(16.0f, 16.0f, 520.0f, 84.0f, vgxm_rgba8(8, 12, 22, 205));
         vgxm_2d_printf(28.0f, 24.0f, 2.0f, vgxm_rgba8(100, 240, 175, 255),
-                       "VITAGXM STRESS  SWIZZLE:%s", swizzle_ok ? "PASS" : "FAIL");
+                       "VITAGXM 1.1 STRESS  SWIZZLE:%s", swizzle_ok ? "PASS" : "FAIL");
         vgxm_2d_printf(28.0f, 50.0f, 1.5f, vgxm_rgba8(235, 240, 250, 255),
                        "DRAWS:%u  VERTS:%u  CPU:%.2fMS  END:%.2fMS",
                        st.draws, st.vertices, st.frame_cpu_ms, st.end_scene_ms);
@@ -369,6 +370,18 @@ int main(void) {
 
         vgxm_end_pass();
         vgxm_end_frame();
+
+#ifdef VGXM_AUTO_SCREENSHOT
+        if (frame == 90u) {
+            sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+            vgxm_save_screenshot_bmp("ux0:data/vitagxm_shots/02_feature_stress.bmp");
+            break;
+        }
+#endif
+        if (ctrl.buttons & SCE_CTRL_SELECT) {
+            sceIoMkdir("ux0:data/vitagxm_shots", 0777);
+            vgxm_save_screenshot_bmp("ux0:data/vitagxm_shots/02_feature_stress.bmp");
+        }
 
         if (log && frame > 0 && (frame % 60u) == 0u) {
             vgxm_get_stats(&st);
