@@ -1,6 +1,14 @@
-# VitaGXM
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo_dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/logo_light.png">
+    <img alt="VitaGXM — Native SceGxm" src="docs/logo_dark.png" width="460">
+  </picture>
+</p>
 
-[![VitaSDK CI](https://github.com/hypnomalice/VitaGXM/actions/workflows/build.yml/badge.svg)](https://github.com/hypnomalice/VitaGXM/actions/workflows/build.yml)
+<p align="center">
+  <a href="https://github.com/hypnomalice/VitaGXM/actions/workflows/build.yml"><img src="https://github.com/hypnomalice/VitaGXM/actions/workflows/build.yml/badge.svg" alt="VitaSDK CI"></a>
+</p>
 
 **A clean-room, MIT-licensed, native `SceGxm` 3D graphics library for the PlayStation Vita** — built directly on [VitaSDK](https://github.com/vitasdk)'s `psp2/gxm.h` with **zero OpenGL / `vitaGL` dependencies**, designed to drop seamlessly into C and C++ Vita ports (console decomps, static recomps, custom 3D engines, and native homebrew).
 
