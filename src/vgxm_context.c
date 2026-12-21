@@ -6,6 +6,20 @@
 #endif
 
 VgxmState g_vgxm;
+static VgxmErrorCallback g_preinit_error_cb;
+
+void vgxm_set_error_callback(VgxmErrorCallback cb) {
+    g_preinit_error_cb = cb;
+    g_vgxm.error_cb = cb;
+}
+
+void vgxm_report_error(VgxmResult code, const char *where, const char *message) {
+    g_vgxm.stats.validation_errors++;
+    VgxmErrorCallback cb = g_vgxm.error_cb ? g_vgxm.error_cb : g_preinit_error_cb;
+    if (cb) {
+        cb(code, where ? where : "vitagxm", message ? message : "");
+    }
+}
 
 static void *patcher_host_alloc(void *user_data, uint32_t size) {
     (void)user_data;
@@ -59,6 +73,7 @@ void vgxm_desc_defaults(VgxmDesc *desc) {
 VgxmResult vgxm_init(const VgxmDesc *user_desc) {
     if (g_vgxm.initialized) return VGXM_ERR_ALREADY_INIT;
     memset(&g_vgxm, 0, sizeof(g_vgxm));
+    g_vgxm.error_cb = g_preinit_error_cb;
 
     VgxmDesc d;
     vgxm_desc_defaults(&d);
@@ -342,6 +357,7 @@ VgxmResult vgxm_begin_frame(void) {
 
     g_vgxm.in_frame = true;
     g_vgxm.display_pass_rendered = false;
+    g_vgxm.display_scenes_this_frame = 0u;
     g_vgxm.frame_start_us = sceKernelGetProcessTimeWide();
     g_vgxm.transient_slot = (uint32_t)(g_vgxm.stats.frame_index % VGXM_FB_COUNT);
     g_vgxm.transient_offset = 0u;
@@ -355,6 +371,8 @@ VgxmResult vgxm_begin_frame(void) {
     g_vgxm.stats.transient_peak_bytes = 0u;
     g_vgxm.stats.end_scene_ms = 0.0f;
     g_vgxm.stats.display_queue_ms = 0.0f;
+    g_vgxm.stats.redundant_skips = 0u;
+    g_vgxm.stats.validation_errors = 0u;
     return VGXM_OK;
 }
 

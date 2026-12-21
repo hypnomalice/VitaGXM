@@ -17,6 +17,7 @@ extern "C" {
 #define VGXM_MAX_ATTRIBS     16u
 #define VGXM_MAX_STREAMS     4u
 #define VGXM_MAX_TEX_UNITS   16u
+#define VGXM_MAX_UBO_SLOTS   14u
 
 typedef struct VgxmTarget   VgxmTarget;
 typedef struct VgxmBuffer   VgxmBuffer;
@@ -34,12 +35,16 @@ typedef enum {
     VGXM_ERR_GXM = -5,
     VGXM_ERR_IO = -6,
     VGXM_ERR_SHADER = -7,
-    VGXM_ERR_UNSUPPORTED = -8
+    VGXM_ERR_UNSUPPORTED = -8,
+    VGXM_ERR_VALIDATION = -9
 } VgxmResult;
+
+/** Optional validation / runtime error callback. */
+typedef void (*VgxmErrorCallback)(VgxmResult code, const char *where, const char *message);
 
 typedef enum {
     VGXM_MEM_CDRAM = 0,  /* Fast GPU-local 128 MiB CDRAM (FBOs, static VBOs, hot textures) */
-    VGXM_MEM_LPDDR = 1   /* Main cached user RAM mapped to GPU (streaming & large assets) */
+    VGXM_MEM_LPDDR = 1   /* Main user RAM mapped to GPU (streaming & large assets) */
 } VgxmMemDomain;
 
 typedef enum {
@@ -56,8 +61,21 @@ typedef enum {
     VGXM_TEX_L8A8,
     VGXM_TEX_DXT1,
     VGXM_TEX_DXT5,
-    VGXM_TEX_P8_RGBA
+    VGXM_TEX_P8_RGBA,
+    VGXM_TEX_DXT3,
+    VGXM_TEX_PVRT2,
+    VGXM_TEX_PVRT4,
+    VGXM_TEX_RGBA16F,
+    VGXM_TEX_R16F
 } VgxmTextureFormat;
+
+/** Color surface format for offscreen VgxmTarget render targets. */
+typedef enum {
+    VGXM_COLOR_RGBA8   = 0, /* 32-bit A8B8G8R8 (default) */
+    VGXM_COLOR_RGB565  = 1, /* 16-bit R5G6B5 (half bandwidth) */
+    VGXM_COLOR_RGBA16F = 2, /* 64-bit F16F16F16F16 HDR (use HALF4 output format in pipelines) */
+    VGXM_COLOR_R16F    = 3  /* 16-bit single-channel F16 */
+} VgxmColorFormat;
 
 typedef enum {
     VGXM_FILTER_NEAREST = 0,
@@ -165,6 +183,14 @@ typedef enum {
     VGXM_INDEX_U32 = 1
 } VgxmIndexType;
 
+/** Pre-resolved fast uniform handle for zero-overhead direct buffer writes. */
+typedef struct {
+    const SceGxmProgramParameter *param;
+    uint32_t                      resource_index; /* Scalar float offset in default uniform buffer */
+    uint32_t                      float_count;    /* Total capacity (components * array_size) */
+    bool                          is_f32;         /* True when direct float memcpy is valid */
+} VgxmUniform;
+
 typedef struct {
     uint32_t param_buffer_bytes;       /* Default: 16 MiB */
     uint32_t vdm_ring_bytes;           /* Default: 128 KiB */
@@ -194,6 +220,7 @@ typedef struct {
     bool     depth_sampleable;         /* If true, uses linear DF32M + force-store for sampling */
     bool     preserve_depth;           /* If true, enables force-load + force-store across scenes */
     uint32_t scenes_per_frame;         /* 0 = default (4) */
+    VgxmColorFormat color_format;      /* Default: VGXM_COLOR_RGBA8 */
 } VgxmTargetDesc;
 
 typedef struct {
@@ -279,6 +306,8 @@ typedef struct {
     float    frame_cpu_ms;
     float    end_scene_ms;
     float    display_queue_ms;
+    uint32_t redundant_skips;    /* Driver state calls avoided by state shadowing */
+    uint32_t validation_errors;  /* Validation warnings/errors reported in the frame */
 } VgxmStats;
 
 #ifdef __cplusplus

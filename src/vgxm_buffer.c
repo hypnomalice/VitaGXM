@@ -2,7 +2,10 @@
 #include "vgxm_internal.h"
 
 VgxmBuffer *vgxm_buffer_create(const VgxmBufferDesc *desc) {
-    if (!g_vgxm.initialized || !desc || desc->size == 0u) return NULL;
+    if (!g_vgxm.initialized || !desc || desc->size == 0u) {
+        vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_buffer_create", "uninitialized or zero-size buffer");
+        return NULL;
+    }
 
     VgxmBuffer *buf = (VgxmBuffer *)calloc(1, sizeof(VgxmBuffer));
     if (!buf) return NULL;
@@ -15,15 +18,18 @@ VgxmBuffer *vgxm_buffer_create(const VgxmBufferDesc *desc) {
 
     buf->logical_size = desc->size;
     if (desc->initial_data) {
-        memcpy(buf->alloc.ptr, desc->initial_data, desc->size);
+        vgxm_fast_memcpy(buf->alloc.ptr, desc->initial_data, desc->size);
     }
     return buf;
 }
 
 VgxmResult vgxm_buffer_update(VgxmBuffer *buf, size_t offset, const void *data, size_t bytes) {
     if (!buf || !data) return VGXM_ERR_INVALID_ARG;
-    if (offset > buf->logical_size || bytes > buf->logical_size - offset) return VGXM_ERR_INVALID_ARG;
-    memcpy((uint8_t *)buf->alloc.ptr + offset, data, bytes);
+    if (offset > buf->logical_size || bytes > buf->logical_size - offset) {
+        vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_buffer_update", "write range exceeds buffer size");
+        return VGXM_ERR_INVALID_ARG;
+    }
+    vgxm_fast_memcpy((uint8_t *)buf->alloc.ptr + offset, data, bytes);
     return VGXM_OK;
 }
 
@@ -48,12 +54,16 @@ void vgxm_buffer_destroy(VgxmBuffer *buf) {
 }
 
 void *vgxm_alloc_transient(size_t bytes, size_t align) {
-    if (!g_vgxm.initialized || !g_vgxm.in_frame || bytes == 0u) return NULL;
+    if (!g_vgxm.initialized || !g_vgxm.in_frame || bytes == 0u) {
+        vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_alloc_transient", "must be called inside vgxm_begin_frame()");
+        return NULL;
+    }
     if (align < 16u) align = 16u;
 
     VgxmGpuBlock *blk = &g_vgxm.transient_mem[g_vgxm.transient_slot];
     size_t off = vgxm_align_up(g_vgxm.transient_offset, align);
     if (off > blk->size || bytes > blk->size - off) {
+        vgxm_report_error(VGXM_ERR_OUT_OF_MEMORY, "vgxm_alloc_transient", "transient frame ring exhausted; increase VgxmDesc.transient_bytes_per_slot");
         return NULL;
     }
 

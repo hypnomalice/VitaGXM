@@ -9,13 +9,16 @@ extern "C" {
 #endif
 
 /* =========================================================================
- * Lifecycle & Frame Management
+ * Lifecycle, Validation & Frame Management
  * ========================================================================= */
+
+/** Register an optional error/validation callback (safe to call before vgxm_init()). */
+void vgxm_set_error_callback(VgxmErrorCallback cb);
 
 /** Populate a VgxmDesc with balanced Vita defaults (16 MiB PB, 48 MiB CDRAM pool, VSync on). */
 void vgxm_desc_defaults(VgxmDesc *desc);
 
-/** Initialize SceGxm, triple-buffered 960x544 swapchain, shader patcher, and memory pools. */
+/** Initialize SceGxm, triple-buffered 960x544 swapchain, shader patcher, and O(1) memory pools. */
 VgxmResult vgxm_init(const VgxmDesc *desc);
 
 /** Wait for GPU idle, release all pools and swapchain memory, and terminate SceGxm cleanly. */
@@ -40,7 +43,7 @@ void vgxm_get_stats(VgxmStats *out_stats);
  * Render Targets (Offscreen FBOs) & Render Passes
  * ========================================================================= */
 
-/** Populate a VgxmTargetDesc with balanced defaults (color+depth in CDRAM, 4 scenes/frame). */
+/** Populate a VgxmTargetDesc with balanced defaults (RGBA8 + depth in CDRAM, 4 scenes/frame). */
 void vgxm_target_desc_defaults(VgxmTargetDesc *desc, uint32_t width, uint32_t height);
 
 /** Create an offscreen render target usable as both a pass destination and a texture. */
@@ -57,6 +60,9 @@ const VgxmTexture *vgxm_target_depth_texture(const VgxmTarget *target);
 
 /** Query offscreen target dimensions (NULL returns 960x544 swapchain dimensions). */
 void vgxm_target_size(const VgxmTarget *target, uint32_t *out_w, uint32_t *out_h);
+
+/** Query offscreen target color format (NULL returns VGXM_COLOR_RGBA8). */
+VgxmColorFormat vgxm_target_color_format(const VgxmTarget *target);
 
 /**
  * Begin a render pass targeting `target`, or pass NULL for the native 960x544 swapchain.
@@ -88,7 +94,7 @@ VgxmResult vgxm_set_clear_shaders(const VgxmShader *vert, const VgxmShader *frag
 /** Allocate a resident GPU buffer (static VBO or IBO) in CDRAM or LPDDR. */
 VgxmBuffer *vgxm_buffer_create(const VgxmBufferDesc *desc);
 
-/** Copy bytes into a resident GPU buffer. Caller ensures GPU is not reading the overwritten range. */
+/** Copy bytes into a resident GPU buffer (uses hardware DMAC for large transfers >= 16 KiB). */
 VgxmResult vgxm_buffer_update(VgxmBuffer *buf, size_t offset, const void *data, size_t bytes);
 
 /** Return CPU-writable GPU-mapped pointer to a static buffer. */
@@ -101,7 +107,7 @@ size_t vgxm_buffer_size(const VgxmBuffer *buf);
 void vgxm_buffer_destroy(VgxmBuffer *buf);
 
 /**
- * Allocate temporary vertex/index bytes from the current frame's triple-buffered LPDDR ring.
+ * Allocate temporary vertex/index/UBO bytes from the current frame's triple-buffered LPDDR ring.
  * Valid until vgxm_end_frame() for the current frame. Returns NULL on overflow.
  */
 void *vgxm_alloc_transient(size_t bytes, size_t align);
@@ -110,19 +116,28 @@ void *vgxm_alloc_transient(size_t bytes, size_t align);
  * Textures
  * ========================================================================= */
 
-/** Create a GPU texture in CDRAM or LPDDR (optional initial level-0 upload; auto Morton-swizzles if swizzled && !pre_swizzled). */
+/** Create a GPU texture in CDRAM or LPDDR (auto Morton-swizzles if swizzled && !pre_swizzled). */
 VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc);
 
 /** Upload/replace mip level `mip` (0 = base level). Auto Morton-swizzles linear input if swizzled && !pre_swizzled. */
 VgxmResult vgxm_texture_update(VgxmTexture *tex, uint32_t mip, const void *pixels, size_t bytes);
 
 /**
- * Update a rectangular sub-region of mip 0 of an uncompressed linear texture (e.g. font atlas or video stream).
+ * Update a rectangular sub-region of mip 0 of an uncompressed texture (linear or swizzled).
  * `src_row_pitch_bytes == 0` assumes tightly packed rows (`w * bpp`).
  */
 VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
                                     uint32_t w, uint32_t h,
                                     const void *pixels, uint32_t src_row_pitch_bytes);
+
+/** Replace the 256-entry RGBA8 palette on a VGXM_TEX_P8_RGBA paletted texture. */
+VgxmResult vgxm_texture_set_palette(VgxmTexture *tex, const uint32_t *palette_rgba);
+
+/**
+ * Generate and upload a full 2x2 box-filtered mipmap chain from linear RGBA8 level-0 pixels
+ * into a VGXM_TEX_RGBA8 texture created with `mip_levels > 1`.
+ */
+VgxmResult vgxm_texture_generate_mipmaps(VgxmTexture *tex, const void *base_rgba8);
 
 /** Configure texture filtering and wrap modes. */
 void vgxm_texture_set_sampler(VgxmTexture *tex, VgxmFilter min_f, VgxmFilter mag_f,
@@ -164,14 +179,24 @@ VgxmShader *vgxm_shader_from_gxp(const void *gxp_bytes, size_t gxp_size, VgxmSha
 VgxmShader *vgxm_shader_from_cg(const char *cg_source, size_t cg_len,
                                 VgxmShaderStage stage, const char *cache_path);
 
+/**
+ * Hash-keyed automatic disk-cached variant of vgxm_shader_from_cg().
+ * Creates `cache_dir` if needed and stores compiled `.gxp` under `<cache_dir>/<v|f>_<hash16>.gxp`.
+ */
+VgxmShader *vgxm_shader_from_cg_cached(const char *cache_dir, const char *cg_source, size_t cg_len,
+                                       VgxmShaderStage stage);
+
 /** Destroy a shader and unregister it from SceGxmShaderPatcher. */
 void vgxm_shader_destroy(VgxmShader *shader);
 
-/** Look up a uniform or vertex attribute parameter by name (returns NULL if absent). */
+/** Look up a raw SceGxmProgramParameter by name (returns NULL if absent). */
 const SceGxmProgramParameter *vgxm_shader_param(const VgxmShader *shader, const char *name);
 
+/** Resolve a fast VgxmUniform handle once for zero-overhead uniform writes. */
+VgxmUniform vgxm_shader_uniform(const VgxmShader *shader, const char *name);
+
 /* =========================================================================
- * Pipelines, Dynamic State & Drawing
+ * Pipelines, Dynamic State, Uniforms & Drawing
  * ========================================================================= */
 
 /** Populate a VgxmPipelineDesc with sensible defaults (LEQUAL depth, no cull, UCHAR4 output, RGBA mask). */
@@ -192,10 +217,13 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc);
 /** Destroy a pipeline (safely deferred). */
 void vgxm_pipeline_destroy(VgxmPipeline *pipe);
 
-/** Bind a pipeline (vertex/fragment programs plus its default depth, cull, stencil, bias & polygon state). */
+/** Bind a pipeline (state-shadowed: only changed hardware registers are emitted). */
 void vgxm_bind_pipeline(const VgxmPipeline *pipe);
 
-/** Cheap per-draw dynamic register state overrides (no shader repatching). */
+/** Invalidate VitaGXM's state shadow cache (call after mixing raw sceGxmSet* calls). */
+void vgxm_flush_state_cache(void);
+
+/** Cheap per-draw dynamic register state overrides (state-shadowed, zero shader repatching). */
 void vgxm_set_cull(VgxmCullMode cull);
 void vgxm_set_depth_state(bool depth_test, bool depth_write, VgxmDepthFunc func);
 void vgxm_set_depth_bias(int32_t factor, int32_t units);
@@ -220,6 +248,13 @@ void vgxm_bind_texture(uint32_t unit, const VgxmTexture *tex);
 void vgxm_bind_vertex_texture(uint32_t unit, const VgxmTexture *tex);
 
 /**
+ * Bind an explicit Uniform Buffer Object (Cg `BUFFER[buffer_index]`, 0..13) backed by
+ * GPU-mapped memory (e.g. vgxm_alloc_transient() or vgxm_buffer_ptr()).
+ */
+void vgxm_bind_vertex_ubo(uint32_t buffer_index, const void *gpu_ptr);
+void vgxm_bind_fragment_ubo(uint32_t buffer_index, const void *gpu_ptr);
+
+/**
  * Reserve a fresh default uniform buffer for the currently bound vertex or fragment program.
  * Note (native SceGxm semantics): each reserve allocates a new uninitialized block in the ring,
  * so write all active uniforms for that stage after reserving; if uniforms did not change on the
@@ -232,6 +267,14 @@ void *vgxm_reserve_fragment_uniforms(void);
 void vgxm_uniform_set_floats(void *uniform_buf, const SceGxmProgramParameter *param,
                              const float *values, uint32_t float_count);
 
+/**
+ * Fast direct uniform write using a pre-resolved VgxmUniform handle.
+ * Writes directly into the reserved float buffer for F32 parameters (skipping driver reflection),
+ * falling back to sceGxmSetUniformDataF for non-F32 parameter types.
+ */
+void vgxm_uniform_write_fast(void *uniform_buf, VgxmUniform uniform,
+                             const float *values, uint32_t float_count);
+
 /** Issue an indexed draw call using a GPU-mapped index pointer (static or transient). */
 void vgxm_draw_indexed(VgxmPrimitive prim, VgxmIndexType index_type,
                        const void *indices, uint32_t index_count);
@@ -240,7 +283,7 @@ void vgxm_draw_indexed(VgxmPrimitive prim, VgxmIndexType index_type,
 void vgxm_draw_instanced(VgxmPrimitive prim, VgxmIndexType index_type,
                          const void *indices, uint32_t index_count, uint32_t instance_count);
 
-/** Issue a non-indexed draw call using VitaGXM's sequential 16-bit index buffer (<= 65536 verts). */
+/** Issue a non-indexed draw call using VitaGXM's sequential 16-bit index buffer (supports >65535 verts via stream base offset). */
 void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count);
 
 /* =========================================================================

@@ -24,19 +24,31 @@ static SceGxmTextureFormat to_gxm_tex_fmt(VgxmTextureFormat fmt) {
     case VGXM_TEX_U8:       return SCE_GXM_TEXTURE_FORMAT_U8_R;
     case VGXM_TEX_L8A8:     return SCE_GXM_TEXTURE_FORMAT_L8A8;
     case VGXM_TEX_DXT1:     return SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR;
+    case VGXM_TEX_DXT3:     return SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR;
     case VGXM_TEX_DXT5:     return SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR;
+    case VGXM_TEX_PVRT2:    return SCE_GXM_TEXTURE_FORMAT_PVRT2BPP_ABGR;
+    case VGXM_TEX_PVRT4:    return SCE_GXM_TEXTURE_FORMAT_PVRT4BPP_ABGR;
     case VGXM_TEX_P8_RGBA:  return SCE_GXM_TEXTURE_FORMAT_P8_ABGR;
+    case VGXM_TEX_RGBA16F:  return SCE_GXM_TEXTURE_FORMAT_F16F16F16F16_ABGR;
+    case VGXM_TEX_R16F:     return SCE_GXM_TEXTURE_FORMAT_F16_R;
     default:                return SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR;
     }
 }
 
+static bool tex_is_compressed(VgxmTextureFormat fmt) {
+    return fmt == VGXM_TEX_DXT1 || fmt == VGXM_TEX_DXT3 || fmt == VGXM_TEX_DXT5 ||
+           fmt == VGXM_TEX_PVRT2 || fmt == VGXM_TEX_PVRT4;
+}
+
 static uint32_t tex_bpp(VgxmTextureFormat fmt) {
     switch (fmt) {
+    case VGXM_TEX_RGBA16F:  return 8u;
     case VGXM_TEX_RGBA8:    return 4u;
     case VGXM_TEX_RGB565:
     case VGXM_TEX_RGBA4444:
     case VGXM_TEX_RGBA5551:
-    case VGXM_TEX_L8A8:     return 2u;
+    case VGXM_TEX_L8A8:
+    case VGXM_TEX_R16F:     return 2u;
     case VGXM_TEX_U8:
     case VGXM_TEX_P8_RGBA:  return 1u;
     default:                return 0u; /* block compressed */
@@ -102,6 +114,14 @@ static void swizzle_level_to_sgx(uint8_t *dst, const uint8_t *src,
                              | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
                 d16[idx] = s16[x];
             }
+        } else if (bpp == 8u) {
+            const uint64_t *s64 = (const uint64_t *)src_row;
+            uint64_t *d64 = (uint64_t *)dst;
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
+                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
+                d64[idx] = s64[x];
+            }
         } else {
             for (uint32_t x = 0; x < w; ++x) {
                 uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
@@ -120,12 +140,22 @@ static size_t tex_level_bytes(VgxmTextureFormat fmt, uint32_t w, uint32_t h, uin
         size_t bh = (ph + 3u) / 4u;
         return bw * bh * 8u;
     }
-    if (fmt == VGXM_TEX_DXT5) {
+    if (fmt == VGXM_TEX_DXT3 || fmt == VGXM_TEX_DXT5) {
         uint32_t pw = swizzled ? next_pow2(w) : w;
         uint32_t ph = swizzled ? next_pow2(h) : h;
         size_t bw = (pw + 3u) / 4u;
         size_t bh = (ph + 3u) / 4u;
         return bw * bh * 16u;
+    }
+    if (fmt == VGXM_TEX_PVRT2) {
+        uint32_t pw = next_pow2(w < 16u ? 16u : w);
+        uint32_t ph = next_pow2(h < 8u ? 8u : h);
+        return ((size_t)pw * ph) / 4u;
+    }
+    if (fmt == VGXM_TEX_PVRT4) {
+        uint32_t pw = next_pow2(w < 8u ? 8u : w);
+        uint32_t ph = next_pow2(h < 8u ? 8u : h);
+        return ((size_t)pw * ph) / 2u;
     }
     if (swizzled) {
         return (size_t)next_pow2(w) * next_pow2(h) * tex_bpp(fmt);
@@ -147,13 +177,16 @@ static size_t tex_total_bytes(VgxmTextureFormat fmt, uint32_t w, uint32_t h,
 }
 
 VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc) {
-    if (!g_vgxm.initialized || !desc || desc->width == 0u || desc->height == 0u) return NULL;
-    if (desc->width > 4096u || desc->height > 4096u) return NULL;
+    if (!g_vgxm.initialized || !desc || desc->width == 0u || desc->height == 0u ||
+        desc->width > 4096u || desc->height > 4096u) {
+        vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_texture_create", "invalid texture dimensions (1..4096)");
+        return NULL;
+    }
 
     VgxmTexture *tex = (VgxmTexture *)calloc(1, sizeof(VgxmTexture));
     if (!tex) return NULL;
 
-    const bool is_bc = (desc->format == VGXM_TEX_DXT1 || desc->format == VGXM_TEX_DXT5);
+    const bool is_bc = tex_is_compressed(desc->format);
     const bool swizzled = desc->swizzled || is_bc;
     const uint32_t mips = (desc->mip_levels > 1u) ? desc->mip_levels : 1u;
     const uint32_t stride = swizzled ? next_pow2(desc->width) : (uint32_t)vgxm_align_up(desc->width, 8u);
@@ -212,6 +245,7 @@ VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc) {
     }
 
     if (rc < 0) {
+        vgxm_report_error(VGXM_ERR_GXM, "vgxm_texture_create", "sceGxmTextureInit* failed");
         vgxm_pool_free(&tex->palette_alloc);
         vgxm_pool_free(&tex->alloc);
         free(tex);
@@ -234,7 +268,10 @@ VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc) {
 }
 
 VgxmResult vgxm_texture_update(VgxmTexture *tex, uint32_t mip, const void *pixels, size_t bytes) {
-    if (!tex || !pixels || tex->borrowed || mip >= tex->mip_levels) return VGXM_ERR_INVALID_ARG;
+    if (!tex || !pixels || tex->borrowed || mip >= tex->mip_levels) {
+        vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_texture_update", "invalid texture, null pixels, or mip out of range");
+        return VGXM_ERR_INVALID_ARG;
+    }
 
     size_t offset = 0u;
     uint32_t lw = tex->width, lh = tex->height;
@@ -270,7 +307,7 @@ VgxmResult vgxm_texture_update(VgxmTexture *tex, uint32_t mip, const void *pixel
     size_t level_sz = tex_level_bytes(tex->format, lw, lh, lw, tex->swizzled);
     size_t copy_sz = (bytes > 0u && bytes < level_sz) ? bytes : level_sz;
     if (offset + copy_sz > tex->alloc.size) return VGXM_ERR_INVALID_ARG;
-    memcpy((uint8_t *)tex->alloc.ptr + offset, pixels, copy_sz);
+    vgxm_fast_memcpy((uint8_t *)tex->alloc.ptr + offset, pixels, copy_sz);
     return VGXM_OK;
 }
 
@@ -278,7 +315,10 @@ VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
                                     uint32_t w, uint32_t h,
                                     const void *pixels, uint32_t src_row_pitch_bytes) {
     if (!tex || !pixels || tex->borrowed || w == 0u || h == 0u) return VGXM_ERR_INVALID_ARG;
-    if (x + w > tex->width || y + h > tex->height) return VGXM_ERR_INVALID_ARG;
+    if (x + w > tex->width || y + h > tex->height) {
+        vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_texture_update_rect", "sub-rect exceeds texture bounds");
+        return VGXM_ERR_INVALID_ARG;
+    }
 
     uint32_t bpp = tex_bpp(tex->format);
     if (bpp == 0u) return VGXM_ERR_UNSUPPORTED;
@@ -318,6 +358,64 @@ VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
         memcpy(dst + (size_t)row * dst_pitch, src + (size_t)row * src_pitch, copy_row);
     }
     return VGXM_OK;
+}
+
+VgxmResult vgxm_texture_set_palette(VgxmTexture *tex, const uint32_t *palette_rgba) {
+    if (!tex || !palette_rgba || tex->format != VGXM_TEX_P8_RGBA || !tex->palette_alloc.ptr) {
+        return VGXM_ERR_INVALID_ARG;
+    }
+    memcpy(tex->palette_alloc.ptr, palette_rgba, 256u * sizeof(uint32_t));
+    return VGXM_OK;
+}
+
+VgxmResult vgxm_texture_generate_mipmaps(VgxmTexture *tex, const void *base_rgba8) {
+    if (!tex || !base_rgba8 || tex->borrowed || tex->format != VGXM_TEX_RGBA8) {
+        return VGXM_ERR_INVALID_ARG;
+    }
+
+    VgxmResult res = vgxm_texture_update(tex, 0u, base_rgba8, 0u);
+    if (res != VGXM_OK || tex->mip_levels <= 1u) return res;
+
+    uint32_t pw = tex->width, ph = tex->height;
+    size_t prev_bytes = (size_t)pw * ph * 4u;
+    uint8_t *prev = (uint8_t *)malloc(prev_bytes);
+    if (!prev) return VGXM_ERR_OUT_OF_MEMORY;
+    memcpy(prev, base_rgba8, prev_bytes);
+
+    for (uint32_t m = 1u; m < tex->mip_levels; ++m) {
+        uint32_t nw = (pw > 1u) ? (pw >> 1) : 1u;
+        uint32_t nh = (ph > 1u) ? (ph >> 1) : 1u;
+        uint8_t *next = (uint8_t *)malloc((size_t)nw * nh * 4u);
+        if (!next) {
+            free(prev);
+            return VGXM_ERR_OUT_OF_MEMORY;
+        }
+        for (uint32_t y = 0; y < nh; ++y) {
+            uint32_t sy0 = y * 2u;
+            uint32_t sy1 = (sy0 + 1u < ph) ? (sy0 + 1u) : sy0;
+            for (uint32_t x = 0; x < nw; ++x) {
+                uint32_t sx0 = x * 2u;
+                uint32_t sx1 = (sx0 + 1u < pw) ? (sx0 + 1u) : sx0;
+                const uint8_t *p00 = prev + ((size_t)sy0 * pw + sx0) * 4u;
+                const uint8_t *p10 = prev + ((size_t)sy0 * pw + sx1) * 4u;
+                const uint8_t *p01 = prev + ((size_t)sy1 * pw + sx0) * 4u;
+                const uint8_t *p11 = prev + ((size_t)sy1 * pw + sx1) * 4u;
+                uint8_t *dst = next + ((size_t)y * nw + x) * 4u;
+                for (uint32_t c = 0; c < 4u; ++c) {
+                    dst[c] = (uint8_t)((p00[c] + p10[c] + p01[c] + p11[c] + 2u) >> 2);
+                }
+            }
+        }
+        res = vgxm_texture_update(tex, m, next, 0u);
+        free(prev);
+        prev = next;
+        pw = nw;
+        ph = nh;
+        if (res != VGXM_OK) break;
+    }
+
+    free(prev);
+    return res;
 }
 
 void vgxm_texture_set_sampler(VgxmTexture *tex, VgxmFilter min_f, VgxmFilter mag_f,

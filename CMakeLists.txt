@@ -5,7 +5,7 @@ if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
-project(VitaGXM VERSION 0.2.0 LANGUAGES C)
+project(VitaGXM VERSION 1.0.0 LANGUAGES C)
 
 if(NOT VITA)
     message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
@@ -13,6 +13,7 @@ endif()
 
 option(VITAGXM_ENABLE_RUNTIME_CG "Enable optional runtime Cg compilation via vitaShaRK / SceShaccCg" OFF)
 option(VITAGXM_BUILD_EXAMPLES "Build VitaGXM PS Vita example VPKs" OFF)
+option(VITAGXM_VALIDATION "Enable extra runtime validation checks and error callbacks" OFF)
 set(VITAGXM_VITASHARK_PREFIX "" CACHE PATH "Optional prefix containing include/vitashark.h and lib/libvitashark.a")
 
 add_library(VitaGXM STATIC
@@ -54,6 +55,10 @@ target_link_libraries(VitaGXM PUBLIC
     SceLibKernel_stub
     m
 )
+
+if(VITAGXM_VALIDATION)
+    target_compile_definitions(VitaGXM PUBLIC VITAGXM_ENABLE_VALIDATION=1)
+endif()
 
 if(VITAGXM_ENABLE_RUNTIME_CG)
     target_compile_definitions(VitaGXM PUBLIC VITAGXM_HAS_RUNTIME_CG=1)
@@ -112,4 +117,6 @@ install(FILES
 if(VITAGXM_BUILD_EXAMPLES)
     add_subdirectory(examples/01_textured_cube)
     add_subdirectory(examples/02_feature_stress)
+    add_subdirectory(examples/03_shadow_mapping)
+    add_subdirectory(examples/04_2d_sprites)
 endif()

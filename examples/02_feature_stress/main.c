@@ -223,9 +223,9 @@ int main(void) {
     VgxmBuffer *vbo = vgxm_buffer_create(&vd);
     VgxmBuffer *ibo = vgxm_buffer_create(&id);
 
-    const SceGxmProgramParameter *u_mvp   = vgxm_shader_param(cube_vs, "u_mvp");
-    const SceGxmProgramParameter *u_model = vgxm_shader_param(cube_vs, "u_model");
-    const SceGxmProgramParameter *u_tint  = vgxm_shader_param(cube_fs, "u_tint");
+    VgxmUniform u_mvp   = vgxm_shader_uniform(cube_vs, "u_mvp");
+    VgxmUniform u_model = vgxm_shader_uniform(cube_vs, "u_model");
+    VgxmUniform u_tint  = vgxm_shader_uniform(cube_fs, "u_tint");
 
     if (log) {
         fprintf(log, "setup: shadow_fbo=%p depth_tex=%p stream_tex=%p red_pipe=%p swizzle=%s\n",
@@ -267,8 +267,8 @@ int main(void) {
             VgxmMat4 m = vgxm_mat4_mul(vgxm_mat4_translate(fx, 0.0f, fz), vgxm_mat4_rotate_y(t + (float)i * 0.2f));
             VgxmMat4 mvp = vgxm_mat4_mul(vp, m);
             void *vu = vgxm_reserve_vertex_uniforms();
-            vgxm_uniform_set_floats(vu, u_mvp, mvp.m, 16u);
-            vgxm_uniform_set_floats(vu, u_model, m.m, 16u);
+            vgxm_uniform_write_fast(vu, u_mvp, mvp.m, 16u);
+            vgxm_uniform_write_fast(vu, u_model, m.m, 16u);
             vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, vgxm_buffer_ptr(ibo), 36u);
         }
         vgxm_end_pass();
@@ -314,13 +314,13 @@ int main(void) {
                 vgxm_mat4_mul(vgxm_mat4_rotate_y(t + (float)i * 0.07f), vgxm_mat4_scale(0.45f, 0.45f, 0.45f)));
             VgxmMat4 mvp = vgxm_mat4_mul(vp, m);
             void *vu = vgxm_reserve_vertex_uniforms();
-            vgxm_uniform_set_floats(vu, u_mvp, mvp.m, 16u);
-            vgxm_uniform_set_floats(vu, u_model, m.m, 16u);
+            vgxm_uniform_write_fast(vu, u_mvp, mvp.m, 16u);
+            vgxm_uniform_write_fast(vu, u_model, m.m, 16u);
             float tint[4] = { 0.45f + 0.55f * ((float)gx / 19.0f),
                               0.45f + 0.55f * ((float)gz / 14.0f),
                               0.95f, 1.0f };
             void *fu = vgxm_reserve_fragment_uniforms();
-            vgxm_uniform_set_floats(fu, u_tint, tint, 4u);
+            vgxm_uniform_write_fast(fu, u_tint, tint, 4u);
             vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, vgxm_buffer_ptr(ibo), 36u);
         }
 
@@ -372,9 +372,9 @@ int main(void) {
 
         if (log && frame > 0 && (frame % 60u) == 0u) {
             vgxm_get_stats(&st);
-            fprintf(log, "frame=%llu cpu=%.2fms end=%.2fms disp=%.2fms draws=%u verts=%u cdram=%u/%u err=%u\n",
+            fprintf(log, "frame=%llu cpu=%.2fms end=%.2fms disp=%.2fms draws=%u verts=%u skips=%u val_err=%u cdram=%u/%u err=%u\n",
                     (unsigned long long)st.frame_index, st.frame_cpu_ms, st.end_scene_ms,
-                    st.display_queue_ms, st.draws, st.vertices,
+                    st.display_queue_ms, st.draws, st.vertices, st.redundant_skips, st.validation_errors,
                     st.cdram_used_bytes, st.cdram_total_bytes, st.display_errors);
             fflush(log);
         }

@@ -4,6 +4,7 @@ name: VitaSDK CI
 on:
   push:
     branches: [ main ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ main ]
 
@@ -16,22 +17,64 @@ jobs:
       - name: Checkout VitaGXM
         uses: actions/checkout@v4
 
-      - name: Configure pure-MIT library and examples
+      - name: Configure pure-MIT library + all 4 examples + validation
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
             -DVITAGXM_ENABLE_RUNTIME_CG=OFF \
+            -DVITAGXM_VALIDATION=ON \
             -DVITAGXM_BUILD_EXAMPLES=ON
 
       - name: Build library and example VPKs
         run: cmake --build build -j"$(nproc)"
 
-      - name: Test CMake package install
+      - name: Verify install layout and example VPKs
         run: |
           cmake --install build --prefix /tmp/vitagxm-install
           test -f /tmp/vitagxm-install/lib/libVitaGXM.a
           test -f /tmp/vitagxm-install/include/vitagxm/vitagxm.h
           test -f /tmp/vitagxm-install/include/vitagxm/vitagxm_2d.h
+          test -f /tmp/vitagxm-install/include/vitagxm/vitagxm_math.h
           test -f /tmp/vitagxm-install/lib/cmake/VitaGXM/VitaGXMConfig.cmake
           test -f build/examples/01_textured_cube/VitaGXM_Cube.vpk
           test -f build/examples/02_feature_stress/VitaGXM_Stress.vpk
+          test -f build/examples/03_shadow_mapping/VitaGXM_Shadow.vpk
+          test -f build/examples/04_2d_sprites/VitaGXM_2DSprites.vpk
+
+      - name: Consumer integration test (find_package + add_subdirectory)
+        run: |
+          mkdir -p /tmp/consumer-src
+          cat > /tmp/consumer-src/main.c <<'EOF'
+          #include <vitagxm/vitagxm.h>
+          #include <vitagxm/vitagxm_2d.h>
+          #include <vitagxm/vitagxm_math.h>
+          int main(void) {
+              VgxmDesc d;
+              vgxm_desc_defaults(&d);
+              VgxmMat4 m = vgxm_mat4_mul(vgxm_mat4_identity(), vgxm_mat4_translate(1.0f, 2.0f, 3.0f));
+              return (int)m.m[12];
+          }
+          EOF
+
+          cat > /tmp/consumer-src/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(consumer_test C)
+          option(USE_SUBDIR "" OFF)
+          if(USE_SUBDIR)
+              add_subdirectory("${VITAGXM_SRC}" vitagxm_sub)
+          else()
+              find_package(VitaGXM 1.0 REQUIRED)
+          endif()
+          add_executable(app main.c)
+          target_link_libraries(app PRIVATE VitaGXM::VitaGXM)
+          EOF
+
+          cmake -S /tmp/consumer-src -B /tmp/consumer-find \
+            -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
+            -DCMAKE_PREFIX_PATH=/tmp/vitagxm-install
+          cmake --build /tmp/consumer-find -j"$(nproc)"
+
+          cmake -S /tmp/consumer-src -B /tmp/consumer-sub \
+            -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
+            -DUSE_SUBDIR=ON -DVITAGXM_SRC="$PWD"
+          cmake --build /tmp/consumer-sub -j"$(nproc)"

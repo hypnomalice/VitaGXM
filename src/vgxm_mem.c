@@ -6,6 +6,16 @@ size_t vgxm_align_up(size_t value, size_t align) {
     return (value + align - 1u) & ~(align - 1u);
 }
 
+void vgxm_fast_memcpy(void *dst, const void *src, size_t bytes) {
+    if (!dst || !src || bytes == 0u) return;
+    if (bytes >= VGXM_DMAC_THRESHOLD && (((uintptr_t)dst & 3u) == 0u) && (((uintptr_t)src & 3u) == 0u)) {
+        if (sceDmacMemcpy(dst, src, (SceSize)bytes) >= 0) {
+            return;
+        }
+    }
+    memcpy(dst, src, bytes);
+}
+
 VgxmResult vgxm_block_alloc(VgxmGpuBlock *out, size_t size, VgxmBlockKind kind, uint32_t gxm_attribs) {
     if (!out || size == 0u) return VGXM_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
@@ -30,7 +40,10 @@ VgxmResult vgxm_block_alloc(VgxmGpuBlock *out, size_t size, VgxmBlockKind kind, 
 
     size_t aligned = vgxm_align_up(size, align);
     SceUID uid = sceKernelAllocMemBlock(label, mem_type, (SceSize)aligned, NULL);
-    if (uid < 0) return VGXM_ERR_OUT_OF_MEMORY;
+    if (uid < 0) {
+        vgxm_report_error(VGXM_ERR_OUT_OF_MEMORY, "vgxm_block_alloc", "sceKernelAllocMemBlock failed");
+        return VGXM_ERR_OUT_OF_MEMORY;
+    }
 
     void *ptr = NULL;
     if (sceKernelGetMemBlockBase(uid, &ptr) < 0 || !ptr) {
@@ -49,6 +62,7 @@ VgxmResult vgxm_block_alloc(VgxmGpuBlock *out, size_t size, VgxmBlockKind kind, 
 
     if (rc < 0) {
         sceKernelFreeMemBlock(uid);
+        vgxm_report_error(VGXM_ERR_GXM, "vgxm_block_alloc", "sceGxmMap*Memory failed");
         return VGXM_ERR_GXM;
     }
 
@@ -74,42 +88,98 @@ void vgxm_block_free(VgxmGpuBlock *blk) {
     blk->uid = -1;
 }
 
+/* =========================================================================
+ * O(1) Segregated-Bin GPU Pool Suballocator
+ * ========================================================================= */
+
+static uint8_t size_to_bin(size_t sz) {
+    if (sz < 128u) return 0u;
+    uint32_t v = (uint32_t)(sz >> 6); /* 128 -> 2 */
+    uint32_t b = 31u - (uint32_t)__builtin_clz(v);
+    if (b >= VGXM_POOL_BINS) b = VGXM_POOL_BINS - 1u;
+    return (uint8_t)b;
+}
+
+static void bin_insert(VgxmPool *pool, VgxmPoolBlock *blk) {
+    uint8_t idx = size_to_bin(blk->size);
+    blk->bin_idx = idx;
+    blk->free_prev = NULL;
+    blk->free_next = pool->bins[idx];
+    if (pool->bins[idx]) {
+        pool->bins[idx]->free_prev = blk;
+    }
+    pool->bins[idx] = blk;
+    pool->nonempty_mask |= (1u << idx);
+}
+
+static void bin_remove(VgxmPool *pool, VgxmPoolBlock *blk) {
+    uint8_t idx = blk->bin_idx;
+    if (blk->free_prev) blk->free_prev->free_next = blk->free_next;
+    else                pool->bins[idx] = blk->free_next;
+    if (blk->free_next) blk->free_next->free_prev = blk->free_prev;
+    blk->free_prev = NULL;
+    blk->free_next = NULL;
+    if (!pool->bins[idx]) {
+        pool->nonempty_mask &= ~(1u << idx);
+    }
+}
+
 VgxmResult vgxm_pool_init(VgxmPool *pool, size_t size, VgxmMemDomain domain) {
     if (!pool || size == 0u) return VGXM_ERR_INVALID_ARG;
     memset(pool, 0, sizeof(*pool));
 
     VgxmBlockKind kind = (domain == VGXM_MEM_CDRAM) ? VGXM_BLOCK_CDRAM : VGXM_BLOCK_LPDDR;
-    VgxmResult res = vgxm_block_alloc(&pool->block, size, kind, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
+    VgxmResult res = vgxm_block_alloc(&pool->block, size, kind,
+                                      SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
     if (res != VGXM_OK) return res;
 
-    VgxmPoolNode *node = (VgxmPoolNode *)calloc(1, sizeof(VgxmPoolNode));
-    if (!node) {
+    VgxmPoolBlock *root = (VgxmPoolBlock *)calloc(1, sizeof(VgxmPoolBlock));
+    if (!root) {
         vgxm_block_free(&pool->block);
         return VGXM_ERR_OUT_OF_MEMORY;
     }
-    node->offset = 0u;
-    node->size = pool->block.size;
-    node->used = false;
-    pool->head = node;
-    pool->used_bytes = 0u;
+    root->offset = 0u;
+    root->size = pool->block.size;
+    root->used = false;
+    pool->phys_head = root;
+    bin_insert(pool, root);
     return VGXM_OK;
 }
 
 void vgxm_pool_shutdown(VgxmPool *pool) {
     if (!pool) return;
-    VgxmPoolNode *cur = pool->head;
+    VgxmPoolBlock *cur = pool->phys_head;
     while (cur) {
-        VgxmPoolNode *next = cur->next;
+        VgxmPoolBlock *next = cur->phys_next;
         free(cur);
         cur = next;
     }
-    pool->head = NULL;
+    memset(pool->bins, 0, sizeof(pool->bins));
+    pool->nonempty_mask = 0u;
+    pool->phys_head = NULL;
     pool->used_bytes = 0u;
     vgxm_block_free(&pool->block);
 }
 
 static VgxmPool *pool_for_domain(VgxmMemDomain domain) {
     return (domain == VGXM_MEM_CDRAM) ? &g_vgxm.cdram_pool : &g_vgxm.lpddr_pool;
+}
+
+static VgxmPoolBlock *find_fit_block(VgxmPool *pool, size_t req, size_t align) {
+    uint8_t start_bin = size_to_bin(req);
+    uint32_t mask = pool->nonempty_mask & (~0u << start_bin);
+    while (mask) {
+        uint32_t b = (uint32_t)__builtin_ctz(mask);
+        for (VgxmPoolBlock *cur = pool->bins[b]; cur; cur = cur->free_next) {
+            size_t aligned_off = vgxm_align_up(cur->offset, align);
+            size_t pad = aligned_off - cur->offset;
+            if (pad <= cur->size && cur->size - pad >= req) {
+                return cur;
+            }
+        }
+        mask &= (mask - 1u);
+    }
+    return NULL;
 }
 
 VgxmResult vgxm_pool_alloc(VgxmMemDomain domain, size_t size, size_t align, VgxmAlloc *out) {
@@ -121,81 +191,99 @@ VgxmResult vgxm_pool_alloc(VgxmMemDomain domain, size_t size, size_t align, Vgxm
     if (!pool->block.ptr) return VGXM_ERR_NOT_INIT;
 
     size_t req = vgxm_align_up(size, 16u);
-    for (VgxmPoolNode *cur = pool->head; cur; cur = cur->next) {
-        if (cur->used) continue;
-
-        size_t aligned_off = vgxm_align_up(cur->offset, align);
-        size_t pad = aligned_off - cur->offset;
-        if (pad > cur->size || cur->size - pad < req) continue;
-
-        /* Split leading alignment gap if non-zero */
-        if (pad > 0u) {
-            VgxmPoolNode *tail = (VgxmPoolNode *)calloc(1, sizeof(VgxmPoolNode));
-            if (!tail) return VGXM_ERR_OUT_OF_MEMORY;
-            tail->offset = aligned_off;
-            tail->size = cur->size - pad;
-            tail->used = false;
-            tail->next = cur->next;
-            cur->size = pad;
-            cur->next = tail;
-            cur = tail;
+    VgxmPoolBlock *cur = find_fit_block(pool, req, align);
+    if (!cur) {
+        if (domain == VGXM_MEM_CDRAM) {
+            return vgxm_pool_alloc(VGXM_MEM_LPDDR, size, align, out);
         }
-
-        /* Split trailing remainder if large enough */
-        if (cur->size > req) {
-            VgxmPoolNode *rem = (VgxmPoolNode *)calloc(1, sizeof(VgxmPoolNode));
-            if (!rem) return VGXM_ERR_OUT_OF_MEMORY;
-            rem->offset = cur->offset + req;
-            rem->size = cur->size - req;
-            rem->used = false;
-            rem->next = cur->next;
-            cur->size = req;
-            cur->next = rem;
-        }
-
-        cur->used = true;
-        pool->used_bytes += cur->size;
-
-        out->domain = domain;
-        out->offset = cur->offset;
-        out->size = cur->size;
-        out->ptr = (uint8_t *)pool->block.ptr + cur->offset;
-        return VGXM_OK;
+        vgxm_report_error(VGXM_ERR_OUT_OF_MEMORY, "vgxm_pool_alloc", "CDRAM and LPDDR pools exhausted");
+        return VGXM_ERR_OUT_OF_MEMORY;
     }
 
-    /* Automatic CDRAM -> LPDDR spillover if CDRAM is full */
-    if (domain == VGXM_MEM_CDRAM) {
-        return vgxm_pool_alloc(VGXM_MEM_LPDDR, size, align, out);
+    bin_remove(pool, cur);
+
+    size_t aligned_off = vgxm_align_up(cur->offset, align);
+    size_t pad = aligned_off - cur->offset;
+    if (pad > 0u) {
+        VgxmPoolBlock *tail = (VgxmPoolBlock *)calloc(1, sizeof(VgxmPoolBlock));
+        if (!tail) {
+            bin_insert(pool, cur);
+            return VGXM_ERR_OUT_OF_MEMORY;
+        }
+        tail->offset = aligned_off;
+        tail->size = cur->size - pad;
+        tail->used = false;
+        tail->phys_prev = cur;
+        tail->phys_next = cur->phys_next;
+        if (cur->phys_next) cur->phys_next->phys_prev = tail;
+        cur->size = pad;
+        cur->phys_next = tail;
+        bin_insert(pool, cur);
+        cur = tail;
     }
-    return VGXM_ERR_OUT_OF_MEMORY;
+
+    if (cur->size > req) {
+        VgxmPoolBlock *rem = (VgxmPoolBlock *)calloc(1, sizeof(VgxmPoolBlock));
+        if (!rem) {
+            bin_insert(pool, cur);
+            return VGXM_ERR_OUT_OF_MEMORY;
+        }
+        rem->offset = cur->offset + req;
+        rem->size = cur->size - req;
+        rem->used = false;
+        rem->phys_prev = cur;
+        rem->phys_next = cur->phys_next;
+        if (cur->phys_next) cur->phys_next->phys_prev = rem;
+        cur->size = req;
+        cur->phys_next = rem;
+        bin_insert(pool, rem);
+    }
+
+    cur->used = true;
+    pool->used_bytes += cur->size;
+
+    out->domain = domain;
+    out->offset = cur->offset;
+    out->size = cur->size;
+    out->ptr = (uint8_t *)pool->block.ptr + cur->offset;
+    out->node = cur;
+    return VGXM_OK;
 }
 
 void vgxm_pool_free(VgxmAlloc *alloc) {
-    if (!alloc || !alloc->ptr || alloc->size == 0u) return;
+    if (!alloc || !alloc->ptr || alloc->size == 0u || !alloc->node) return;
     VgxmPool *pool = pool_for_domain(alloc->domain);
-    VgxmPoolNode *prev = NULL;
-    for (VgxmPoolNode *cur = pool->head; cur; prev = cur, cur = cur->next) {
-        if (cur->offset == alloc->offset && cur->used) {
-            cur->used = false;
-            if (pool->used_bytes >= cur->size) pool->used_bytes -= cur->size;
-            else pool->used_bytes = 0u;
-
-            /* Coalesce with next free block */
-            if (cur->next && !cur->next->used) {
-                VgxmPoolNode *n = cur->next;
-                cur->size += n->size;
-                cur->next = n->next;
-                free(n);
-            }
-            /* Coalesce with previous free block */
-            if (prev && !prev->used) {
-                prev->size += cur->size;
-                prev->next = cur->next;
-                free(cur);
-            }
-            break;
-        }
+    VgxmPoolBlock *cur = alloc->node;
+    if (!cur->used) {
+        memset(alloc, 0, sizeof(*alloc));
+        return;
     }
+
+    cur->used = false;
+    if (pool->used_bytes >= cur->size) pool->used_bytes -= cur->size;
+    else pool->used_bytes = 0u;
+
+    /* O(1) coalesce with physical next block */
+    if (cur->phys_next && !cur->phys_next->used) {
+        VgxmPoolBlock *n = cur->phys_next;
+        bin_remove(pool, n);
+        cur->size += n->size;
+        cur->phys_next = n->phys_next;
+        if (n->phys_next) n->phys_next->phys_prev = cur;
+        free(n);
+    }
+    /* O(1) coalesce with physical previous block */
+    if (cur->phys_prev && !cur->phys_prev->used) {
+        VgxmPoolBlock *p = cur->phys_prev;
+        bin_remove(pool, p);
+        p->size += cur->size;
+        p->phys_next = cur->phys_next;
+        if (cur->phys_next) cur->phys_next->phys_prev = p;
+        free(cur);
+        cur = p;
+    }
+
+    bin_insert(pool, cur);
     memset(alloc, 0, sizeof(*alloc));
 }
 

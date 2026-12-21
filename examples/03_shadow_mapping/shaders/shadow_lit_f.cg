@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float3 v_nrm   : TEXCOORD0,
+    float2 v_uv    : TEXCOORD1,
+    float4 v_lclip : TEXCOORD2,
+    uniform sampler2D u_tex    : TEXUNIT0,
+    uniform sampler2D u_shadow : TEXUNIT1,
+    uniform float4 u_tint,
+    uniform float4 u_light_dir
+) : COLOR {
+    float3 n = normalize(v_nrm);
+    float3 l = normalize(u_light_dir.xyz);
+    float ndl = max(dot(n, l), 0.0f);
+
+    float3 lp = v_lclip.xyz / v_lclip.w;
+    float2 suv = float2(lp.x * 0.5f + 0.5f, 0.5f - lp.y * 0.5f);
+    float shadow = 1.0f;
+    if (suv.x > 0.01f && suv.x < 0.99f && suv.y > 0.01f && suv.y < 0.99f && lp.z >= 0.0f && lp.z <= 1.0f) {
+        float map_z = tex2D(u_shadow, suv).r;
+        if (lp.z - 0.004f > map_z) {
+            shadow = 0.30f;
+        }
+    }
+
+    float light = 0.24f + 0.76f * ndl * shadow;
+    float4 tex = tex2D(u_tex, v_uv);
+    return float4(tex.rgb * u_tint.rgb * light, tex.a * u_tint.a);
+}
