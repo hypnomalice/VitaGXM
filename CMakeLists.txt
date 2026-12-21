@@ -1,10 +1,11 @@
+# SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 
 if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
-project(VitaGXM VERSION 0.1.0 LANGUAGES C)
+project(VitaGXM VERSION 0.2.0 LANGUAGES C)
 
 if(NOT VITA)
     message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
@@ -22,6 +23,7 @@ add_library(VitaGXM STATIC
     src/vgxm_texture.c
     src/vgxm_shader.c
     src/vgxm_pipeline.c
+    src/vgxm_2d.c
 )
 add_library(VitaGXM::VitaGXM ALIAS VitaGXM)
 
@@ -109,4 +111,5 @@ install(FILES
 
 if(VITAGXM_BUILD_EXAMPLES)
     add_subdirectory(examples/01_textured_cube)
+    add_subdirectory(examples/02_feature_stress)
 endif()

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
 
 #include <stdio.h>

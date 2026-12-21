@@ -1,4 +1,6 @@
+/* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
+#include "vgxm_builtin_shaders.h"
 
 static SceGxmDepthFunc to_gxm_depth_func(VgxmDepthFunc fn) {
     switch (fn) {
@@ -11,6 +13,43 @@ static SceGxmDepthFunc to_gxm_depth_func(VgxmDepthFunc fn) {
     case VGXM_DEPTH_GEQUAL:   return SCE_GXM_DEPTH_FUNC_GREATER_EQUAL;
     case VGXM_DEPTH_ALWAYS:
     default:                  return SCE_GXM_DEPTH_FUNC_ALWAYS;
+    }
+}
+
+static SceGxmStencilFunc to_gxm_stencil_func(VgxmStencilFunc fn) {
+    switch (fn) {
+    case VGXM_STENCIL_NEVER:    return SCE_GXM_STENCIL_FUNC_NEVER;
+    case VGXM_STENCIL_LESS:     return SCE_GXM_STENCIL_FUNC_LESS;
+    case VGXM_STENCIL_EQUAL:    return SCE_GXM_STENCIL_FUNC_EQUAL;
+    case VGXM_STENCIL_LEQUAL:   return SCE_GXM_STENCIL_FUNC_LESS_EQUAL;
+    case VGXM_STENCIL_GREATER:  return SCE_GXM_STENCIL_FUNC_GREATER;
+    case VGXM_STENCIL_NOTEQUAL: return SCE_GXM_STENCIL_FUNC_NOT_EQUAL;
+    case VGXM_STENCIL_GEQUAL:   return SCE_GXM_STENCIL_FUNC_GREATER_EQUAL;
+    case VGXM_STENCIL_ALWAYS:
+    default:                    return SCE_GXM_STENCIL_FUNC_ALWAYS;
+    }
+}
+
+static SceGxmStencilOp to_gxm_stencil_op(VgxmStencilOp op) {
+    switch (op) {
+    case VGXM_STENCIL_OP_ZERO:      return SCE_GXM_STENCIL_OP_ZERO;
+    case VGXM_STENCIL_OP_REPLACE:   return SCE_GXM_STENCIL_OP_REPLACE;
+    case VGXM_STENCIL_OP_INCR:      return SCE_GXM_STENCIL_OP_INCR;
+    case VGXM_STENCIL_OP_DECR:      return SCE_GXM_STENCIL_OP_DECR;
+    case VGXM_STENCIL_OP_INVERT:    return SCE_GXM_STENCIL_OP_INVERT;
+    case VGXM_STENCIL_OP_INCR_WRAP: return SCE_GXM_STENCIL_OP_INCR_WRAP;
+    case VGXM_STENCIL_OP_DECR_WRAP: return SCE_GXM_STENCIL_OP_DECR_WRAP;
+    case VGXM_STENCIL_OP_KEEP:
+    default:                        return SCE_GXM_STENCIL_OP_KEEP;
+    }
+}
+
+static SceGxmPolygonMode to_gxm_poly_mode(VgxmPolygonMode mode) {
+    switch (mode) {
+    case VGXM_POLY_WIREFRAME: return SCE_GXM_POLYGON_MODE_TRIANGLE_LINE;
+    case VGXM_POLY_POINT:     return SCE_GXM_POLYGON_MODE_TRIANGLE_POINT;
+    case VGXM_POLY_FILL:
+    default:                  return SCE_GXM_POLYGON_MODE_TRIANGLE_FILL;
     }
 }
 
@@ -34,6 +73,34 @@ static SceGxmPrimitiveType to_gxm_prim(VgxmPrimitive p) {
     }
 }
 
+static uint8_t to_gxm_color_mask(uint8_t mask) {
+    uint8_t out = SCE_GXM_COLOR_MASK_NONE;
+    if (mask & VGXM_COLOR_MASK_R) out |= SCE_GXM_COLOR_MASK_R;
+    if (mask & VGXM_COLOR_MASK_G) out |= SCE_GXM_COLOR_MASK_G;
+    if (mask & VGXM_COLOR_MASK_B) out |= SCE_GXM_COLOR_MASK_B;
+    if (mask & VGXM_COLOR_MASK_A) out |= SCE_GXM_COLOR_MASK_A;
+    return out;
+}
+
+SceGxmBlendInfo vgxm_make_blend_info(SceGxmBlendFunc color_func,
+                                     SceGxmBlendFactor color_src,
+                                     SceGxmBlendFactor color_dst,
+                                     SceGxmBlendFunc alpha_func,
+                                     SceGxmBlendFactor alpha_src,
+                                     SceGxmBlendFactor alpha_dst,
+                                     uint8_t color_mask) {
+    SceGxmBlendInfo info;
+    memset(&info, 0, sizeof(info));
+    info.colorMask = to_gxm_color_mask(color_mask);
+    info.colorFunc = color_func;
+    info.alphaFunc = alpha_func;
+    info.colorSrc  = color_src;
+    info.colorDst  = color_dst;
+    info.alphaSrc  = alpha_src;
+    info.alphaDst  = alpha_dst;
+    return info;
+}
+
 static void fill_blend_info(const VgxmPipelineDesc *desc, SceGxmBlendInfo *out) {
     memset(out, 0, sizeof(*out));
     if (desc->blend == VGXM_BLEND_CUSTOM) {
@@ -41,7 +108,10 @@ static void fill_blend_info(const VgxmPipelineDesc *desc, SceGxmBlendInfo *out) 
         return;
     }
 
-    out->colorMask = desc->color_write_disable ? SCE_GXM_COLOR_MASK_NONE : SCE_GXM_COLOR_MASK_ALL;
+    uint8_t mask = desc->color_write_disable
+                       ? VGXM_COLOR_MASK_NONE
+                       : (desc->color_mask ? desc->color_mask : (uint8_t)VGXM_COLOR_MASK_ALL);
+    out->colorMask = to_gxm_color_mask(mask);
     out->colorFunc = SCE_GXM_BLEND_FUNC_NONE;
     out->alphaFunc = SCE_GXM_BLEND_FUNC_NONE;
     out->colorSrc  = SCE_GXM_BLEND_FACTOR_ONE;
@@ -98,6 +168,13 @@ void vgxm_pipeline_desc_defaults(VgxmPipelineDesc *desc) {
     desc->cull          = VGXM_CULL_NONE;
     desc->output_format = SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4;
     desc->msaa          = SCE_GXM_MULTISAMPLE_NONE;
+    desc->color_mask    = VGXM_COLOR_MASK_ALL;
+    desc->polygon_mode  = VGXM_POLY_FILL;
+    desc->line_width    = 1u;
+    desc->stencil.front.func         = VGXM_STENCIL_ALWAYS;
+    desc->stencil.front.compare_mask = 0xFFu;
+    desc->stencil.front.write_mask   = 0xFFu;
+    desc->stencil.back               = desc->stencil.front;
 }
 
 VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc) {
@@ -122,9 +199,7 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc) {
 
     for (uint32_t i = 0; i < desc->stream_count; ++i) {
         gxm_streams[i].stride      = desc->streams[i].stride;
-        gxm_streams[i].indexSource = desc->streams[i].index_source
-                                         ? desc->streams[i].index_source
-                                         : SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
+        gxm_streams[i].indexSource = desc->streams[i].index_source;
     }
 
     VgxmPipeline *pipe = (VgxmPipeline *)calloc(1, sizeof(VgxmPipeline));
@@ -144,9 +219,7 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc) {
 
     SceGxmBlendInfo blend_info;
     fill_blend_info(desc, &blend_info);
-    SceGxmOutputRegisterFormat out_fmt = desc->output_format
-                                             ? desc->output_format
-                                             : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4;
+    SceGxmOutputRegisterFormat out_fmt = desc->output_format;
 
     if (sceGxmShaderPatcherCreateFragmentProgram(
             g_vgxm.patcher,
@@ -161,10 +234,15 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc) {
         return NULL;
     }
 
-    pipe->depth_test  = desc->depth_test;
-    pipe->depth_write = desc->depth_write;
-    pipe->depth_func  = desc->depth_func;
-    pipe->cull        = desc->cull;
+    pipe->depth_test        = desc->depth_test;
+    pipe->depth_write       = desc->depth_write;
+    pipe->depth_func        = desc->depth_func;
+    pipe->cull              = desc->cull;
+    pipe->stencil           = desc->stencil;
+    pipe->polygon_mode      = desc->polygon_mode;
+    pipe->depth_bias_factor = desc->depth_bias_factor;
+    pipe->depth_bias_units  = desc->depth_bias_units;
+    pipe->line_width        = desc->line_width ? desc->line_width : 1u;
     return pipe;
 }
 
@@ -181,20 +259,90 @@ void vgxm_pipeline_destroy(VgxmPipeline *pipe) {
     vgxm_defer(pipeline_free_now, pipe);
 }
 
+void vgxm_set_cull(VgxmCullMode cull) {
+    if (!g_vgxm.in_pass) return;
+    sceGxmSetCullMode(g_vgxm.ctx, to_gxm_cull(cull));
+}
+
+void vgxm_set_depth_state(bool depth_test, bool depth_write, VgxmDepthFunc func) {
+    if (!g_vgxm.in_pass) return;
+    SceGxmDepthFunc df = depth_test ? to_gxm_depth_func(func) : SCE_GXM_DEPTH_FUNC_ALWAYS;
+    SceGxmDepthWriteMode dw = depth_write ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED;
+    sceGxmSetFrontDepthFunc(g_vgxm.ctx, df);
+    sceGxmSetBackDepthFunc(g_vgxm.ctx, df);
+    sceGxmSetFrontDepthWriteEnable(g_vgxm.ctx, dw);
+    sceGxmSetBackDepthWriteEnable(g_vgxm.ctx, dw);
+}
+
+void vgxm_set_depth_bias(int32_t factor, int32_t units) {
+    if (!g_vgxm.in_pass) return;
+    sceGxmSetFrontDepthBias(g_vgxm.ctx, factor, units);
+    sceGxmSetBackDepthBias(g_vgxm.ctx, factor, units);
+}
+
+void vgxm_set_stencil_state(const VgxmStencilDesc *stencil) {
+    if (!g_vgxm.in_pass) return;
+    if (!stencil || !stencil->enabled) {
+        sceGxmSetFrontStencilFunc(g_vgxm.ctx, SCE_GXM_STENCIL_FUNC_ALWAYS,
+                                  SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP,
+                                  0xFFu, 0x00u);
+        sceGxmSetBackStencilFunc(g_vgxm.ctx, SCE_GXM_STENCIL_FUNC_ALWAYS,
+                                 SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP,
+                                 0xFFu, 0x00u);
+        return;
+    }
+    const VgxmStencilSide *f = &stencil->front;
+    const VgxmStencilSide *b = stencil->two_sided ? &stencil->back : &stencil->front;
+    sceGxmSetFrontStencilFunc(g_vgxm.ctx,
+                              to_gxm_stencil_func(f->func),
+                              to_gxm_stencil_op(f->fail_op),
+                              to_gxm_stencil_op(f->depth_fail_op),
+                              to_gxm_stencil_op(f->depth_pass_op),
+                              f->compare_mask,
+                              f->write_mask);
+    sceGxmSetFrontStencilRef(g_vgxm.ctx, f->ref);
+    sceGxmSetBackStencilFunc(g_vgxm.ctx,
+                             to_gxm_stencil_func(b->func),
+                             to_gxm_stencil_op(b->fail_op),
+                             to_gxm_stencil_op(b->depth_fail_op),
+                             to_gxm_stencil_op(b->depth_pass_op),
+                             b->compare_mask,
+                             b->write_mask);
+    sceGxmSetBackStencilRef(g_vgxm.ctx, b->ref);
+}
+
+void vgxm_set_stencil_ref(uint8_t front_ref, uint8_t back_ref) {
+    if (!g_vgxm.in_pass) return;
+    sceGxmSetFrontStencilRef(g_vgxm.ctx, front_ref);
+    sceGxmSetBackStencilRef(g_vgxm.ctx, back_ref);
+}
+
+void vgxm_set_polygon_mode(VgxmPolygonMode mode) {
+    if (!g_vgxm.in_pass) return;
+    SceGxmPolygonMode pm = to_gxm_poly_mode(mode);
+    sceGxmSetFrontPolygonMode(g_vgxm.ctx, pm);
+    sceGxmSetBackPolygonMode(g_vgxm.ctx, pm);
+}
+
+void vgxm_set_line_width(uint32_t width) {
+    if (!g_vgxm.in_pass) return;
+    uint32_t w = width ? width : 1u;
+    sceGxmSetFrontPointLineWidth(g_vgxm.ctx, w);
+    sceGxmSetBackPointLineWidth(g_vgxm.ctx, w);
+}
+
 void vgxm_bind_pipeline(const VgxmPipeline *pipe) {
     if (!g_vgxm.in_pass || !pipe) return;
     g_vgxm.bound_pipe = pipe;
 
     sceGxmSetVertexProgram(g_vgxm.ctx, pipe->vprog);
     sceGxmSetFragmentProgram(g_vgxm.ctx, pipe->fprog);
-    sceGxmSetCullMode(g_vgxm.ctx, to_gxm_cull(pipe->cull));
-
-    SceGxmDepthFunc df = pipe->depth_test ? to_gxm_depth_func(pipe->depth_func) : SCE_GXM_DEPTH_FUNC_ALWAYS;
-    SceGxmDepthWriteMode dw = pipe->depth_write ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED;
-    sceGxmSetFrontDepthFunc(g_vgxm.ctx, df);
-    sceGxmSetBackDepthFunc(g_vgxm.ctx, df);
-    sceGxmSetFrontDepthWriteEnable(g_vgxm.ctx, dw);
-    sceGxmSetBackDepthWriteEnable(g_vgxm.ctx, dw);
+    vgxm_set_cull(pipe->cull);
+    vgxm_set_depth_state(pipe->depth_test, pipe->depth_write, pipe->depth_func);
+    vgxm_set_depth_bias(pipe->depth_bias_factor, pipe->depth_bias_units);
+    vgxm_set_stencil_state(&pipe->stencil);
+    vgxm_set_polygon_mode(pipe->polygon_mode);
+    vgxm_set_line_width(pipe->line_width);
 }
 
 void vgxm_set_viewport(float x, float y, float w, float h, float zmin, float zmax) {
@@ -230,6 +378,11 @@ void vgxm_bind_texture(uint32_t unit, const VgxmTexture *tex) {
     sceGxmSetFragmentTexture(g_vgxm.ctx, unit, &tex->gxm_tex);
 }
 
+void vgxm_bind_vertex_texture(uint32_t unit, const VgxmTexture *tex) {
+    if (!g_vgxm.in_pass || unit >= VGXM_MAX_TEX_UNITS || !tex) return;
+    sceGxmSetVertexTexture(g_vgxm.ctx, unit, &tex->gxm_tex);
+}
+
 void *vgxm_reserve_vertex_uniforms(void) {
     if (!g_vgxm.in_pass || !g_vgxm.bound_pipe) return NULL;
     void *buf = NULL;
@@ -260,6 +413,17 @@ void vgxm_draw_indexed(VgxmPrimitive prim, VgxmIndexType index_type,
     g_vgxm.stats.vertices += index_count;
 }
 
+void vgxm_draw_instanced(VgxmPrimitive prim, VgxmIndexType index_type,
+                         const void *indices, uint32_t index_count, uint32_t instance_count) {
+    if (!g_vgxm.in_pass || !g_vgxm.bound_pipe || !indices || index_count == 0u || instance_count == 0u) return;
+    SceGxmIndexFormat fmt = (index_type == VGXM_INDEX_U32) ? SCE_GXM_INDEX_FORMAT_U32
+                                                           : SCE_GXM_INDEX_FORMAT_U16;
+    uint32_t total = index_count * instance_count;
+    sceGxmDrawInstanced(g_vgxm.ctx, to_gxm_prim(prim), fmt, indices, total, index_count);
+    g_vgxm.stats.draws++;
+    g_vgxm.stats.vertices += total;
+}
+
 void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count) {
     if (!g_vgxm.in_pass || !g_vgxm.bound_pipe || vertex_count == 0u) return;
     if (first_vertex + vertex_count > VGXM_SEQ_INDEX_COUNT) return;
@@ -270,20 +434,8 @@ void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count)
 }
 
 /* =========================================================================
- * Built-in Fullscreen Clear Pipelines
+ * Built-in Pure-MIT Fullscreen Clear Pipelines
  * ========================================================================= */
-
-static const char kClearVertCg[] =
-    "void main(float2 a_pos, uniform float u_depth, out float4 o_pos : POSITION) {\n"
-    "    o_pos = float4(a_pos.x, a_pos.y, u_depth, 1.0f);\n"
-    "}\n";
-
-static const char kClearFragCg[] =
-    "float4 main(uniform float4 u_color) : COLOR {\n"
-    "    return u_color;\n"
-    "}\n";
-
-static const SceGxmProgramParameter *g_clear_u_depth;
 
 VgxmResult vgxm_set_clear_shaders(const VgxmShader *vert, const VgxmShader *frag) {
     if (!g_vgxm.initialized || !vert || !frag) return VGXM_ERR_INVALID_ARG;
@@ -315,7 +467,7 @@ VgxmResult vgxm_set_clear_shaders(const VgxmShader *vert, const VgxmShader *frag
     pd.depth_write = false;
     g_vgxm.clear_pipe_color = vgxm_pipeline_create(&pd);
 
-    /* Depth only */
+    /* Depth/stencil only */
     pd.color_write_disable = true;
     pd.depth_test = true;
     pd.depth_write = true;
@@ -327,18 +479,16 @@ VgxmResult vgxm_set_clear_shaders(const VgxmShader *vert, const VgxmShader *frag
     pd.depth_write = true;
     g_vgxm.clear_pipe_both = vgxm_pipeline_create(&pd);
 
-    g_clear_u_depth = vgxm_shader_param(vert, "u_depth");
+    g_vgxm.clear_u_depth = vgxm_shader_param(vert, "u_depth");
     g_vgxm.clear_u_color = vgxm_shader_param(frag, "u_color");
 
     return (g_vgxm.clear_pipe_color && g_vgxm.clear_pipe_depth && g_vgxm.clear_pipe_both)
                ? VGXM_OK : VGXM_ERR_SHADER;
 }
 
-VgxmResult vgxm_clear_init_runtime_cg(void) {
-    g_vgxm.clear_vs_owned = vgxm_shader_from_cg(kClearVertCg, sizeof(kClearVertCg) - 1u,
-                                                VGXM_STAGE_VERTEX, NULL);
-    g_vgxm.clear_fs_owned = vgxm_shader_from_cg(kClearFragCg, sizeof(kClearFragCg) - 1u,
-                                                VGXM_STAGE_FRAGMENT, NULL);
+VgxmResult vgxm_clear_init_builtin(void) {
+    g_vgxm.clear_vs_owned = vgxm_shader_from_gxp(kVgxmClearVertGxp, sizeof(kVgxmClearVertGxp), VGXM_STAGE_VERTEX);
+    g_vgxm.clear_fs_owned = vgxm_shader_from_gxp(kVgxmClearFragGxp, sizeof(kVgxmClearFragGxp), VGXM_STAGE_FRAGMENT);
     if (!g_vgxm.clear_vs_owned || !g_vgxm.clear_fs_owned) return VGXM_ERR_SHADER;
     return vgxm_set_clear_shaders(g_vgxm.clear_vs_owned, g_vgxm.clear_fs_owned);
 }
@@ -349,7 +499,7 @@ void vgxm_clear_shutdown(void) {
     if (g_vgxm.clear_pipe_both)  { vgxm_pipeline_destroy(g_vgxm.clear_pipe_both);  g_vgxm.clear_pipe_both  = NULL; }
     if (g_vgxm.clear_vs_owned)   { vgxm_shader_destroy(g_vgxm.clear_vs_owned);     g_vgxm.clear_vs_owned   = NULL; }
     if (g_vgxm.clear_fs_owned)   { vgxm_shader_destroy(g_vgxm.clear_fs_owned);     g_vgxm.clear_fs_owned   = NULL; }
-    g_clear_u_depth = NULL;
+    g_vgxm.clear_u_depth = NULL;
     g_vgxm.clear_u_color = NULL;
 }
 
@@ -357,21 +507,45 @@ void vgxm_clear_draw(const VgxmClear *clear) {
     if (!clear || !g_vgxm.clear_quad_vbo.ptr || !g_vgxm.clear_quad_ibo.ptr) return;
 
     const VgxmPipeline *pipe = NULL;
-    if (clear->clear_color && clear->clear_depth) pipe = g_vgxm.clear_pipe_both;
-    else if (clear->clear_color)                  pipe = g_vgxm.clear_pipe_color;
-    else if (clear->clear_depth)                  pipe = g_vgxm.clear_pipe_depth;
+    if (clear->clear_color && clear->clear_depth)      pipe = g_vgxm.clear_pipe_both;
+    else if (clear->clear_color)                       pipe = g_vgxm.clear_pipe_color;
+    else if (clear->clear_depth || clear->clear_stencil) pipe = g_vgxm.clear_pipe_depth;
     if (!pipe) return;
 
+    const VgxmPipeline *prev_pipe = g_vgxm.bound_pipe;
     vgxm_bind_pipeline(pipe);
+    if (!clear->clear_depth && clear->clear_stencil) {
+        vgxm_set_depth_state(false, false, VGXM_DEPTH_ALWAYS);
+    }
+    if (clear->clear_stencil) {
+        VgxmStencilDesc st;
+        memset(&st, 0, sizeof(st));
+        st.enabled = true;
+        st.front.func = VGXM_STENCIL_ALWAYS;
+        st.front.fail_op = VGXM_STENCIL_OP_REPLACE;
+        st.front.depth_fail_op = VGXM_STENCIL_OP_REPLACE;
+        st.front.depth_pass_op = VGXM_STENCIL_OP_REPLACE;
+        st.front.compare_mask = 0xFFu;
+        st.front.write_mask = 0xFFu;
+        st.front.ref = clear->stencil;
+        vgxm_set_stencil_state(&st);
+    }
+
     vgxm_bind_vertex_stream(0u, g_vgxm.clear_quad_vbo.ptr);
 
     float depth_val = clear->clear_depth ? clear->depth : 1.0f;
     void *vu = vgxm_reserve_vertex_uniforms();
-    vgxm_uniform_set_floats(vu, g_clear_u_depth, &depth_val, 1u);
+    vgxm_uniform_set_floats(vu, g_vgxm.clear_u_depth, &depth_val, 1u);
 
     float rgba[4] = { clear->r, clear->g, clear->b, clear->a };
     void *fu = vgxm_reserve_fragment_uniforms();
     vgxm_uniform_set_floats(fu, g_vgxm.clear_u_color, rgba, 4u);
 
     vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, g_vgxm.clear_quad_ibo.ptr, 6u);
+
+    if (prev_pipe) {
+        vgxm_bind_pipeline(prev_pipe);
+    } else if (clear->clear_stencil) {
+        vgxm_set_stencil_state(NULL);
+    }
 }

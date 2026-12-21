@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float3 v_nrm : TEXCOORD0,
+    float2 v_uv  : TEXCOORD1,
+    uniform sampler2D u_tex : TEXUNIT0,
+    uniform float4 u_tint
+) : COLOR {
+    float3 n = normalize(v_nrm);
+    float3 l = normalize(float3(0.45f, 0.8f, 0.6f));
+    float ndl = max(dot(n, l), 0.0f);
+    float light = 0.28f + 0.72f * ndl;
+    float4 tex = tex2D(u_tex, v_uv);
+    return float4(tex.rgb * u_tint.rgb * light, tex.a * u_tint.a);
+}

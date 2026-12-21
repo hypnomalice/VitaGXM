@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Pack precompiled PS Vita .gxp shaders into a VitaGXM binary shader bank (.gxb).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef VITAGXM_H
 #define VITAGXM_H
 
@@ -39,33 +40,44 @@ void vgxm_get_stats(VgxmStats *out_stats);
  * Render Targets (Offscreen FBOs) & Render Passes
  * ========================================================================= */
 
+/** Populate a VgxmTargetDesc with balanced defaults (color+depth in CDRAM, 4 scenes/frame). */
+void vgxm_target_desc_defaults(VgxmTargetDesc *desc, uint32_t width, uint32_t height);
+
 /** Create an offscreen render target usable as both a pass destination and a texture. */
 VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc);
 
 /** Destroy an offscreen render target (safely deferred until GPU frames retire). */
 void vgxm_target_destroy(VgxmTarget *target);
 
-/** Borrow the sampleable VgxmTexture backing a target's color surface. */
+/** Borrow the sampleable VgxmTexture backing a target's color surface (NULL if depth_only). */
 const VgxmTexture *vgxm_target_texture(const VgxmTarget *target);
 
-/** Query offscreen target dimensions. */
+/** Borrow the sampleable depth texture for a depth_sampleable target (NULL otherwise). */
+const VgxmTexture *vgxm_target_depth_texture(const VgxmTarget *target);
+
+/** Query offscreen target dimensions (NULL returns 960x544 swapchain dimensions). */
 void vgxm_target_size(const VgxmTarget *target, uint32_t *out_w, uint32_t *out_h);
 
 /**
  * Begin a render pass targeting `target`, or pass NULL for the native 960x544 swapchain.
- * When `clear` is non-NULL and clear_color or clear_depth is true, issues a fast fullscreen clear
- * (requires a clear shader registered via vgxm_set_clear_shaders() or runtime Cg enabled).
+ * Depth/stencil clears use SGX543 tile background clear when clear_depth/clear_stencil is set;
+ * color clears use the built-in pure-MIT fullscreen clear pipeline.
  */
 VgxmResult vgxm_begin_pass(VgxmTarget *target, const VgxmClear *clear);
+
+/**
+ * Issue a mid-pass color, depth, and/or stencil clear respecting the active scissor rectangle.
+ * Useful for GameCube/PS2 scissored EFB clears or multi-layer UI passes.
+ */
+void vgxm_clear(const VgxmClear *clear);
 
 /** End the active render pass (issues sceGxmEndScene). */
 VgxmResult vgxm_end_pass(void);
 
 /**
- * Optional: supply precompiled clear vertex & fragment shaders for vgxm_begin_pass() clears
- * when VITAGXM_ENABLE_RUNTIME_CG is OFF.
- * Vertex shader: `float2 a_pos : POSITION; out float4 o_pos : POSITION;`
- * Fragment shader: `uniform float4 u_color; out float4 o_col : COLOR;`
+ * Optional: override the built-in fullscreen clear shaders with custom vertex & fragment shaders.
+ * Vertex shader: `float2 a_pos, uniform float u_depth, out float4 o_pos : POSITION`
+ * Fragment shader: `uniform float4 u_color : COLOR`
  */
 VgxmResult vgxm_set_clear_shaders(const VgxmShader *vert, const VgxmShader *frag);
 
@@ -98,11 +110,19 @@ void *vgxm_alloc_transient(size_t bytes, size_t align);
  * Textures
  * ========================================================================= */
 
-/** Create a GPU texture in CDRAM or LPDDR (optional initial level-0 upload). */
+/** Create a GPU texture in CDRAM or LPDDR (optional initial level-0 upload; auto Morton-swizzles if swizzled && !pre_swizzled). */
 VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc);
 
-/** Upload/replace mip level `mip` (0 = base level). */
+/** Upload/replace mip level `mip` (0 = base level). Auto Morton-swizzles linear input if swizzled && !pre_swizzled. */
 VgxmResult vgxm_texture_update(VgxmTexture *tex, uint32_t mip, const void *pixels, size_t bytes);
+
+/**
+ * Update a rectangular sub-region of mip 0 of an uncompressed linear texture (e.g. font atlas or video stream).
+ * `src_row_pitch_bytes == 0` assumes tightly packed rows (`w * bpp`).
+ */
+VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
+                                    uint32_t w, uint32_t h,
+                                    const void *pixels, uint32_t src_row_pitch_bytes);
 
 /** Configure texture filtering and wrap modes. */
 void vgxm_texture_set_sampler(VgxmTexture *tex, VgxmFilter min_f, VgxmFilter mag_f,
@@ -113,6 +133,9 @@ void vgxm_texture_destroy(VgxmTexture *tex);
 
 /** Access the underlying SceGxmTexture for advanced raw interop. */
 const SceGxmTexture *vgxm_texture_raw(const VgxmTexture *tex);
+
+/** Query texture dimensions. */
+void vgxm_texture_size(const VgxmTexture *tex, uint32_t *out_w, uint32_t *out_h);
 
 /* =========================================================================
  * Shaders & Precompiled Shader Banks (.gxb)
@@ -148,11 +171,20 @@ void vgxm_shader_destroy(VgxmShader *shader);
 const SceGxmProgramParameter *vgxm_shader_param(const VgxmShader *shader, const char *name);
 
 /* =========================================================================
- * Pipelines, State & Drawing
+ * Pipelines, Dynamic State & Drawing
  * ========================================================================= */
 
-/** Populate a VgxmPipelineDesc with sensible defaults (LEQUAL depth, no cull, UCHAR4 output). */
+/** Populate a VgxmPipelineDesc with sensible defaults (LEQUAL depth, no cull, UCHAR4 output, RGBA mask). */
 void vgxm_pipeline_desc_defaults(VgxmPipelineDesc *desc);
+
+/** Build a custom SceGxmBlendInfo using VitaGXM's VgxmColorMask flags. */
+SceGxmBlendInfo vgxm_make_blend_info(SceGxmBlendFunc color_func,
+                                     SceGxmBlendFactor color_src,
+                                     SceGxmBlendFactor color_dst,
+                                     SceGxmBlendFunc alpha_func,
+                                     SceGxmBlendFactor alpha_src,
+                                     SceGxmBlendFactor alpha_dst,
+                                     uint8_t color_mask);
 
 /** Create a patched vertex+fragment pipeline (all shader patching happens up front here). */
 VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc);
@@ -160,8 +192,17 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc);
 /** Destroy a pipeline (safely deferred). */
 void vgxm_pipeline_destroy(VgxmPipeline *pipe);
 
-/** Bind a pipeline (vertex program, fragment program, depth & cull state). */
+/** Bind a pipeline (vertex/fragment programs plus its default depth, cull, stencil, bias & polygon state). */
 void vgxm_bind_pipeline(const VgxmPipeline *pipe);
+
+/** Cheap per-draw dynamic register state overrides (no shader repatching). */
+void vgxm_set_cull(VgxmCullMode cull);
+void vgxm_set_depth_state(bool depth_test, bool depth_write, VgxmDepthFunc func);
+void vgxm_set_depth_bias(int32_t factor, int32_t units);
+void vgxm_set_stencil_state(const VgxmStencilDesc *stencil);
+void vgxm_set_stencil_ref(uint8_t front_ref, uint8_t back_ref);
+void vgxm_set_polygon_mode(VgxmPolygonMode mode);
+void vgxm_set_line_width(uint32_t width);
 
 /** Set viewport in top-left pixel coordinates (handles Vita NDC Y-flip automatically). */
 void vgxm_set_viewport(float x, float y, float w, float h, float zmin, float zmax);
@@ -175,6 +216,9 @@ void vgxm_bind_vertex_stream(uint32_t stream_index, const void *ptr);
 /** Bind a texture to a fragment texture unit (0..15). */
 void vgxm_bind_texture(uint32_t unit, const VgxmTexture *tex);
 
+/** Bind a texture to a vertex texture unit (0..15, for vertex fetch / displacement). */
+void vgxm_bind_vertex_texture(uint32_t unit, const VgxmTexture *tex);
+
 /** Reserve the default uniform buffer for the currently bound vertex or fragment program. */
 void *vgxm_reserve_vertex_uniforms(void);
 void *vgxm_reserve_fragment_uniforms(void);
@@ -186,6 +230,10 @@ void vgxm_uniform_set_floats(void *uniform_buf, const SceGxmProgramParameter *pa
 /** Issue an indexed draw call using a GPU-mapped index pointer (static or transient). */
 void vgxm_draw_indexed(VgxmPrimitive prim, VgxmIndexType index_type,
                        const void *indices, uint32_t index_count);
+
+/** Issue an instanced indexed draw call (index_count = indices per instance). */
+void vgxm_draw_instanced(VgxmPrimitive prim, VgxmIndexType index_type,
+                         const void *indices, uint32_t index_count, uint32_t instance_count);
 
 /** Issue a non-indexed draw call using VitaGXM's sequential 16-bit index buffer (<= 65536 verts). */
 void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count);

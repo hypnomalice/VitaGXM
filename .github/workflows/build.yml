@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+name: VitaSDK CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-pure-mit:
+    runs-on: ubuntu-latest
+    container:
+      image: vitasdk/vitasdk:latest
+    steps:
+      - name: Checkout VitaGXM
+        uses: actions/checkout@v4
+
+      - name: Configure pure-MIT library and examples
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVITAGXM_ENABLE_RUNTIME_CG=OFF \
+            -DVITAGXM_BUILD_EXAMPLES=ON
+
+      - name: Build library and example VPKs
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Test CMake package install
+        run: |
+          cmake --install build --prefix /tmp/vitagxm-install
+          test -f /tmp/vitagxm-install/lib/libVitaGXM.a
+          test -f /tmp/vitagxm-install/include/vitagxm/vitagxm.h
+          test -f /tmp/vitagxm-install/include/vitagxm/vitagxm_2d.h
+          test -f /tmp/vitagxm-install/lib/cmake/VitaGXM/VitaGXMConfig.cmake
+          test -f build/examples/01_textured_cube/VitaGXM_Cube.vpk
+          test -f build/examples/02_feature_stress/VitaGXM_Stress.vpk

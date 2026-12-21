@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef VITAGXM_MATH_H
 #define VITAGXM_MATH_H
 

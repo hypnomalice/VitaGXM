@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef VGXM_INTERNAL_H
 #define VGXM_INTERNAL_H
 
@@ -77,7 +78,8 @@ struct VgxmTexture {
     uint32_t          mip_levels;
     VgxmTextureFormat format;
     bool              swizzled;
-    bool              borrowed; /* true for VgxmTarget's color texture view */
+    bool              pre_swizzled;
+    bool              borrowed; /* true for VgxmTarget's color/depth texture views */
     VgxmFilter        min_filter;
     VgxmFilter        mag_filter;
     VgxmWrap          wrap_u;
@@ -85,17 +87,21 @@ struct VgxmTexture {
 };
 
 struct VgxmTarget {
-    uint32_t               width;
-    uint32_t               height;
-    uint32_t               stride;
-    bool                   with_depth;
-    SceGxmMultisampleMode  msaa;
-    SceGxmRenderTarget    *rt;
-    SceGxmColorSurface     color_surface;
+    uint32_t                  width;
+    uint32_t                  height;
+    uint32_t                  stride;
+    bool                      has_color;
+    bool                      with_depth;
+    bool                      depth_sampleable;
+    bool                      preserve_depth;
+    SceGxmMultisampleMode     msaa;
+    SceGxmRenderTarget       *rt;
+    SceGxmColorSurface        color_surface;
     SceGxmDepthStencilSurface depth_surface;
-    VgxmAlloc              color_alloc;
-    VgxmAlloc              depth_alloc;
-    VgxmTexture            color_tex;
+    VgxmAlloc                 color_alloc;
+    VgxmAlloc                 depth_alloc;
+    VgxmTexture               color_tex;
+    VgxmTexture               depth_tex;
 };
 
 struct VgxmShader {
@@ -126,6 +132,11 @@ struct VgxmPipeline {
     bool                   depth_write;
     VgxmDepthFunc          depth_func;
     VgxmCullMode           cull;
+    VgxmStencilDesc        stencil;
+    VgxmPolygonMode        polygon_mode;
+    int32_t                depth_bias_factor;
+    int32_t                depth_bias_units;
+    uint32_t               line_width;
 };
 
 typedef struct {
@@ -173,6 +184,7 @@ typedef struct {
     VgxmPipeline        *clear_pipe_depth;
     VgxmPipeline        *clear_pipe_both;
     const SceGxmProgramParameter *clear_u_color;
+    const SceGxmProgramParameter *clear_u_depth;
     VgxmAlloc            clear_quad_vbo;
     VgxmAlloc            clear_quad_ibo;
 
@@ -208,6 +220,7 @@ void        vgxm_defer(VgxmDeferredFn fn, void *obj);
 void        vgxm_defer_flush_slot(uint32_t slot);
 void        vgxm_defer_flush_all(void);
 
+VgxmResult  vgxm_clear_init_builtin(void);
 VgxmResult  vgxm_clear_init_runtime_cg(void);
 void        vgxm_clear_shutdown(void);
 void        vgxm_clear_draw(const VgxmClear *clear);

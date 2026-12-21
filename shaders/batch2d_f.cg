@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float2 v_uv  : TEXCOORD0,
+    float4 v_col : COLOR0,
+    uniform sampler2D u_tex : TEXUNIT0
+) : COLOR {
+    return tex2D(u_tex, v_uv) * v_col;
+}

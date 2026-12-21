@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: MIT */
+void main(
+    float2 a_pos,
+    float2 a_uv,
+    float4 a_col,
+    uniform float2 u_inv_size,
+    out float4 o_pos : POSITION,
+    out float2 o_uv  : TEXCOORD0,
+    out float4 o_col : COLOR0
+) {
+    float2 ndc = a_pos * u_inv_size * 2.0f - 1.0f;
+    o_pos = float4(ndc.x, -ndc.y, 0.0f, 1.0f);
+    o_uv  = a_uv;
+    o_col = a_col;
+}

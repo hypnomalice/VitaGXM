@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Pack precompiled PS Vita .gxp shaders into a VitaGXM binary shader bank (.gxb).
 
 Binary layout (little-endian, 16-byte aligned payloads):

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef VITAGXM_TYPES_H
 #define VITAGXM_TYPES_H
 
@@ -69,6 +70,17 @@ typedef enum {
     VGXM_WRAP_MIRROR = 2
 } VgxmWrap;
 
+/* Per-channel color write mask flags (combinable with |) */
+typedef enum {
+    VGXM_COLOR_MASK_NONE = 0x00u,
+    VGXM_COLOR_MASK_R    = 0x01u,
+    VGXM_COLOR_MASK_G    = 0x02u,
+    VGXM_COLOR_MASK_B    = 0x04u,
+    VGXM_COLOR_MASK_A    = 0x08u,
+    VGXM_COLOR_MASK_RGB  = 0x07u,
+    VGXM_COLOR_MASK_ALL  = 0x0Fu
+} VgxmColorMask;
+
 typedef enum {
     VGXM_BLEND_NONE = 0,
     VGXM_BLEND_ALPHA,        /* src * srcA + dst * (1 - srcA) */
@@ -96,6 +108,51 @@ typedef enum {
 } VgxmDepthFunc;
 
 typedef enum {
+    VGXM_STENCIL_NEVER    = 0,
+    VGXM_STENCIL_LESS     = 1,
+    VGXM_STENCIL_EQUAL    = 2,
+    VGXM_STENCIL_LEQUAL   = 3,
+    VGXM_STENCIL_GREATER  = 4,
+    VGXM_STENCIL_NOTEQUAL = 5,
+    VGXM_STENCIL_GEQUAL   = 6,
+    VGXM_STENCIL_ALWAYS   = 7
+} VgxmStencilFunc;
+
+typedef enum {
+    VGXM_STENCIL_OP_KEEP      = 0,
+    VGXM_STENCIL_OP_ZERO      = 1,
+    VGXM_STENCIL_OP_REPLACE   = 2,
+    VGXM_STENCIL_OP_INCR      = 3,
+    VGXM_STENCIL_OP_DECR      = 4,
+    VGXM_STENCIL_OP_INVERT    = 5,
+    VGXM_STENCIL_OP_INCR_WRAP = 6,
+    VGXM_STENCIL_OP_DECR_WRAP = 7
+} VgxmStencilOp;
+
+typedef struct {
+    VgxmStencilFunc func;
+    VgxmStencilOp   fail_op;
+    VgxmStencilOp   depth_fail_op;
+    VgxmStencilOp   depth_pass_op;
+    uint8_t         compare_mask; /* Default: 0xFF */
+    uint8_t         write_mask;   /* Default: 0xFF */
+    uint8_t         ref;          /* Default: 0 */
+} VgxmStencilSide;
+
+typedef struct {
+    bool            enabled;
+    bool            two_sided;    /* If false, `front` applies to both front & back faces */
+    VgxmStencilSide front;
+    VgxmStencilSide back;
+} VgxmStencilDesc;
+
+typedef enum {
+    VGXM_POLY_FILL      = 0,
+    VGXM_POLY_WIREFRAME = 1,
+    VGXM_POLY_POINT     = 2
+} VgxmPolygonMode;
+
+typedef enum {
     VGXM_PRIM_TRIANGLES      = 0,
     VGXM_PRIM_TRIANGLE_STRIP = 1,
     VGXM_PRIM_TRIANGLE_FAN   = 2,
@@ -120,6 +177,7 @@ typedef struct {
     uint32_t patcher_buffer_bytes;     /* Default: 2 MiB */
     uint32_t patcher_vusse_bytes;      /* Default: 256 KiB */
     uint32_t patcher_fusse_bytes;      /* Default: 256 KiB */
+    uint32_t scenes_per_frame;         /* Default: 2 for main swapchain */
     SceGxmMultisampleMode msaa;        /* Default: SCE_GXM_MULTISAMPLE_NONE */
     bool     vsync;                    /* Default: true */
     bool     enable_runtime_cg;        /* Default: false (requires VITAGXM_HAS_RUNTIME_CG) */
@@ -132,6 +190,10 @@ typedef struct {
     bool     swizzled;                 /* Default: false (linear color target) */
     VgxmMemDomain domain;              /* Default: VGXM_MEM_CDRAM */
     SceGxmMultisampleMode msaa;        /* Default: SCE_GXM_MULTISAMPLE_NONE */
+    bool     depth_only;               /* If true, no color buffer (shadow-map FBO) */
+    bool     depth_sampleable;         /* If true, uses linear DF32M + force-store for sampling */
+    bool     preserve_depth;           /* If true, enables force-load + force-store across scenes */
+    uint32_t scenes_per_frame;         /* 0 = default (4) */
 } VgxmTargetDesc;
 
 typedef struct {
@@ -147,7 +209,7 @@ typedef struct {
     uint32_t          mip_levels;      /* 0 or 1 = single level */
     VgxmTextureFormat format;
     VgxmMemDomain     domain;          /* Default: VGXM_MEM_CDRAM */
-    bool              swizzled;        /* Linear by default; true for pre-swizzled data */
+    bool              swizzled;        /* Linear by default; true = SGX Morton-swizzled */
     VgxmFilter        min_filter;      /* Default: VGXM_FILTER_LINEAR */
     VgxmFilter        mag_filter;      /* Default: VGXM_FILTER_LINEAR */
     VgxmWrap          wrap_u;          /* Default: VGXM_WRAP_CLAMP */
@@ -155,6 +217,7 @@ typedef struct {
     const void       *initial_data;    /* Optional level-0 pixels */
     size_t            initial_bytes;   /* 0 = auto for uncompressed formats */
     const uint32_t   *palette_rgba;    /* 256 RGBA8 entries for VGXM_TEX_P8_RGBA */
+    bool              pre_swizzled;    /* If false & swizzled==true, CPU Morton-swizzles on upload */
 } VgxmTextureDesc;
 
 typedef struct {
@@ -186,13 +249,21 @@ typedef struct {
     VgxmCullMode               cull;          /* Default: VGXM_CULL_NONE */
     SceGxmOutputRegisterFormat output_format; /* Default: SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4 */
     SceGxmMultisampleMode      msaa;          /* Default: SCE_GXM_MULTISAMPLE_NONE */
+    uint8_t                    color_mask;    /* 0 = VGXM_COLOR_MASK_ALL (unless color_write_disable) */
+    VgxmStencilDesc            stencil;       /* Optional stencil test/write state */
+    VgxmPolygonMode            polygon_mode;  /* Default: VGXM_POLY_FILL */
+    int32_t                    depth_bias_factor;
+    int32_t                    depth_bias_units;
+    uint32_t                   line_width;    /* 0 or 1 = 1px */
 } VgxmPipelineDesc;
 
 typedef struct {
-    bool  clear_color;
-    float r, g, b, a;
-    bool  clear_depth;
-    float depth;
+    bool    clear_color;
+    float   r, g, b, a;
+    bool    clear_depth;
+    float   depth;
+    bool    clear_stencil;
+    uint8_t stencil;
 } VgxmClear;
 
 typedef struct {

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
 
 size_t vgxm_align_up(size_t value, size_t align) {

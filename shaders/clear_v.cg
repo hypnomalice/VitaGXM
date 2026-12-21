@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+void main(
+    float2 a_pos,
+    uniform float u_depth,
+    out float4 o_pos : POSITION
+) {
+    o_pos = float4(a_pos.x, a_pos.y, u_depth, 1.0f);
+}

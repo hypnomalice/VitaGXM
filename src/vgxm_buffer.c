@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
 
 VgxmBuffer *vgxm_buffer_create(const VgxmBufferDesc *desc) {

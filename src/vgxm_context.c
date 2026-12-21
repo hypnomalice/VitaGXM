@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
 
 #ifdef VITAGXM_HAS_RUNTIME_CG
@@ -49,6 +50,7 @@ void vgxm_desc_defaults(VgxmDesc *desc) {
     desc->patcher_buffer_bytes     = 2u * 1024u * 1024u;
     desc->patcher_vusse_bytes      = 256u * 1024u;
     desc->patcher_fusse_bytes      = 256u * 1024u;
+    desc->scenes_per_frame         = 2u;
     desc->msaa                     = SCE_GXM_MULTISAMPLE_NONE;
     desc->vsync                    = true;
     desc->enable_runtime_cg        = false;
@@ -72,6 +74,7 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
         if (user_desc->patcher_buffer_bytes)     d.patcher_buffer_bytes     = user_desc->patcher_buffer_bytes;
         if (user_desc->patcher_vusse_bytes)      d.patcher_vusse_bytes      = user_desc->patcher_vusse_bytes;
         if (user_desc->patcher_fusse_bytes)      d.patcher_fusse_bytes      = user_desc->patcher_fusse_bytes;
+        if (user_desc->scenes_per_frame)         d.scenes_per_frame         = user_desc->scenes_per_frame;
         d.msaa = user_desc->msaa;
         d.vsync = user_desc->vsync;
         d.enable_runtime_cg = user_desc->enable_runtime_cg;
@@ -129,7 +132,7 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
     rt_params.flags = 0;
     rt_params.width = VGXM_DISPLAY_WIDTH;
     rt_params.height = VGXM_DISPLAY_HEIGHT;
-    rt_params.scenesPerFrame = 1;
+    rt_params.scenesPerFrame = d.scenes_per_frame ? d.scenes_per_frame : 2u;
     rt_params.multisampleMode = d.msaa;
     rt_params.multisampleLocations = 0;
     rt_params.driverMemBlock = -1;
@@ -253,11 +256,13 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
     g_vgxm.fb_front = VGXM_FB_COUNT - 1u;
     g_vgxm.initialized = true;
 
+    /* Always initialize built-in pure-MIT fullscreen clear shaders */
+    vgxm_clear_init_builtin();
+
 #ifdef VITAGXM_HAS_RUNTIME_CG
     if (d.enable_runtime_cg) {
         if (shark_init(NULL) >= 0) {
             g_vgxm.runtime_cg_ready = true;
-            vgxm_clear_init_runtime_cg();
         }
     }
 #endif
