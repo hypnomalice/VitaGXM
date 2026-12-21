@@ -1,0 +1,112 @@
+cmake_minimum_required(VERSION 3.16)
+
+if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+    set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
+endif()
+
+project(VitaGXM VERSION 0.1.0 LANGUAGES C)
+
+if(NOT VITA)
+    message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
+endif()
+
+option(VITAGXM_ENABLE_RUNTIME_CG "Enable optional runtime Cg compilation via vitaShaRK / SceShaccCg" OFF)
+option(VITAGXM_BUILD_EXAMPLES "Build VitaGXM PS Vita example VPKs" OFF)
+set(VITAGXM_VITASHARK_PREFIX "" CACHE PATH "Optional prefix containing include/vitashark.h and lib/libvitashark.a")
+
+add_library(VitaGXM STATIC
+    src/vgxm_mem.c
+    src/vgxm_context.c
+    src/vgxm_target.c
+    src/vgxm_buffer.c
+    src/vgxm_texture.c
+    src/vgxm_shader.c
+    src/vgxm_pipeline.c
+)
+add_library(VitaGXM::VitaGXM ALIAS VitaGXM)
+
+set_target_properties(VitaGXM PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+
+target_include_directories(VitaGXM
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_options(VitaGXM PRIVATE
+    -Wall -Wextra -Wno-unused-parameter
+    -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard
+)
+
+target_link_libraries(VitaGXM PUBLIC
+    SceGxm_stub
+    SceDisplay_stub
+    SceKernelDmacMgr_stub
+    SceSysmodule_stub
+    SceLibKernel_stub
+    m
+)
+
+if(VITAGXM_ENABLE_RUNTIME_CG)
+    target_compile_definitions(VitaGXM PUBLIC VITAGXM_HAS_RUNTIME_CG=1)
+    if(VITAGXM_VITASHARK_PREFIX)
+        target_include_directories(VitaGXM PRIVATE "${VITAGXM_VITASHARK_PREFIX}/include")
+        target_link_libraries(VitaGXM PUBLIC
+            "${VITAGXM_VITASHARK_PREFIX}/lib/libvitashark.a"
+            "${VITAGXM_VITASHARK_PREFIX}/lib/libSceShaccCgExt.a"
+            SceShaccCg_stub
+            taihen_stub
+        )
+    else()
+        target_link_libraries(VitaGXM PUBLIC
+            vitashark
+            SceShaccCgExt
+            SceShaccCg_stub
+            taihen_stub
+        )
+    endif()
+endif()
+
+include(cmake/VitaGXMShaders.cmake)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS VitaGXM
+    EXPORT VitaGXMTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
+install(DIRECTORY include/vitagxm DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES cmake/VitaGXMShaders.cmake tools/vgxm_pack_bank.py
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VitaGXM
+)
+install(EXPORT VitaGXMTargets
+    FILE VitaGXMTargets.cmake
+    NAMESPACE VitaGXM::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VitaGXM
+)
+configure_package_config_file(
+    cmake/VitaGXMConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/VitaGXMConfig.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VitaGXM
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/VitaGXMConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/VitaGXMConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/VitaGXMConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VitaGXM
+)
+
+if(VITAGXM_BUILD_EXAMPLES)
+    add_subdirectory(examples/01_textured_cube)
+endif()

@@ -1,0 +1,9 @@
+build/
+build-*/
+.cache/
+*.vpk
+*.self
+*.velf
+*.gxb
+__pycache__/
+*.pyc
