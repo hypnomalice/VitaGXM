@@ -74,6 +74,11 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
     t->height = desc->height;
     t->stride = (uint32_t)vgxm_align_up(desc->width, 64u);
     t->scenes_per_frame = desc->scenes_per_frame ? desc->scenes_per_frame : 4u;
+    if (t->scenes_per_frame > 8u) {
+        vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_target_create",
+                          "SceGxm limits scenes_per_frame to 8 per render target; clamping to 8");
+        t->scenes_per_frame = 8u;
+    }
     t->color_format = desc->color_format;
     t->has_color = !desc->depth_only;
     t->with_depth = desc->with_depth || desc->depth_only || desc->depth_sampleable;

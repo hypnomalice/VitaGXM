@@ -10,6 +10,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
+
+/* Works seamlessly whether ImTextureID is void* (ImGui <=1.90) or ImU64 (ImGui >=1.91). */
+template <typename TexId = ImTextureID>
+static inline TexId vgxm_to_imgui_texid(const VgxmTexture *tex) {
+    if constexpr (std::is_pointer<TexId>::value) {
+        return reinterpret_cast<TexId>(const_cast<VgxmTexture *>(tex));
+    } else {
+        return static_cast<TexId>(reinterpret_cast<std::uintptr_t>(tex));
+    }
+}
+
+template <typename TexId = ImTextureID>
+static inline const VgxmTexture *vgxm_from_imgui_texid(TexId id) {
+    if constexpr (std::is_pointer<TexId>::value) {
+        return reinterpret_cast<const VgxmTexture *>(id);
+    } else {
+        return reinterpret_cast<const VgxmTexture *>(static_cast<std::uintptr_t>(id));
+    }
+}
 
 struct ImGui_ImplVitaGXM_Data {
     VgxmShader   *vs;
@@ -70,7 +90,7 @@ bool ImGui_ImplVitaGXM_CreateFontsTexture(void) {
     bd->font_tex = vgxm_texture_create(&td);
     if (!bd->font_tex) return false;
 
-    io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(bd->font_tex));
+    io.Fonts->SetTexID(vgxm_to_imgui_texid(bd->font_tex));
     return true;
 }
 
@@ -80,7 +100,7 @@ void ImGui_ImplVitaGXM_DestroyFontsTexture(void) {
     if (bd && bd->font_tex) {
         vgxm_texture_destroy(bd->font_tex);
         bd->font_tex = nullptr;
-        io.Fonts->SetTexID(0);
+        io.Fonts->SetTexID(vgxm_to_imgui_texid(nullptr));
     }
 }
 
@@ -239,7 +259,7 @@ void ImGui_ImplVitaGXM_RenderDrawData(ImDrawData *draw_data) {
                 static_cast<uint32_t>(clip_max.x - clip_min.x),
                 static_cast<uint32_t>(clip_max.y - clip_min.y));
 
-            const VgxmTexture *tex = reinterpret_cast<const VgxmTexture *>(pcmd->GetTexID());
+            const VgxmTexture *tex = vgxm_from_imgui_texid(pcmd->GetTexID());
             vgxm_bind_texture(0u, tex ? tex : bd->white_tex);
             vgxm_bind_vertex_stream(0u, vb + pcmd->VtxOffset);
             vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, idx_type,

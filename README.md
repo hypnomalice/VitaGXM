@@ -19,11 +19,15 @@
 
 Captured directly on retail PS Vita hardware via `vgxm_save_screenshot_bmp()` (100% pure-MIT builds, zero `vitaGL`, zero runtime `libshacccg.suprx`):
 
-| 01 — Textured Cube + Offscreen FBO PiP | 02 — Feature Stress (321 Draws + Swizzle Check) |
+| 01 — Textured Cube + Offscreen FBO PiP | 02 — Feature Stress (322 Draws + Swizzle Check) |
 |---|---|
 | ![Textured Cube + Offscreen FBO](docs/screenshots/01_textured_cube.png) | ![Feature Stress](docs/screenshots/02_feature_stress.png) |
 | **03 — Two-Pass `DF32M` Shadow Mapping** | **04 — Pure-MIT 2D Batcher (808 Quads / 4 Draws)** |
 | ![Two-Pass Shadow Mapping](docs/screenshots/03_shadow_mapping.png) | ![2D Sprite Batcher](docs/screenshots/04_2d_sprites.png) |
+
+**05 — Official Pure-MIT Dear ImGui `v1.91.6` Backend (`backends/example_imgui/`, live FBO `ImGui::Image()` + Demo Window):**
+
+![VitaGXM Dear ImGui Pure-MIT Demo](docs/screenshots/05_dear_imgui.png)
 
 ---
 
@@ -45,7 +49,7 @@ Measured on a retail PlayStation Vita with identical locked clocks (**444 MHz AR
 
 ---
 
-## Hardware Self-Test Suite (`6/6 PASS` on Retail Vita)
+## Hardware Self-Test Suite (`12/12 PASS` on Retail Vita)
 
 [tests/hw_selftest/](tests/hw_selftest/) (`VGXMT0001`) verifies core `SceGxm` paths via automated GPU pixel readback on real PS Vita hardware:
 - `TEST1_SWIZZLE`: PowerVR SGX543 Morton texture swizzle bit-order (`PASS`)
@@ -54,10 +58,16 @@ Measured on a retail PlayStation Vita with identical locked clocks (**444 MHz AR
 - `TEST4_UBOS`: Explicit vertex `BUFFER[0]` + fragment `BUFFER[0]` Uniform Buffer Objects (`PASS`)
 - `TEST5_INSTANCED`: `vgxm_draw_instanced()` with per-instance `SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT` stream (`PASS`)
 - `TEST6_MSAA_4X`: `4x MSAA` offscreen render target + hardware resolve (`PASS`)
+- `TEST7_DXT1_3_5`: `DXT1`, `DXT3`, and `DXT5` linear block upload with automatic 4x4-block SGX543 Morton swizzling (`PASS`)
+- `TEST8_PVRT4`: `VGXM_TEX_PVRT4` PVRTC 4bpp hardware texture decoding (`PASS`)
+- `TEST9_SWIZZLED_MIPMAPS`: 5-level swizzled mipmap chain (`mip 0..4` sampled via `tex2Dlod`) (`PASS`)
+- `TEST10_VERTEX_TEXTURE`: Vertex texture fetch via `vgxm_bind_vertex_texture()` (`PASS`)
+- `TEST11_NONINDEXED_LARGE`: Non-indexed `vgxm_draw()` across `70,002` vertices (`>65,535` stream chunking) (`PASS`)
+- `TEST12_PRESERVE_DEPTH_AND_ALLOC`: Multi-pass `preserve_depth` persistence + 120-frame continuous alloc/destroy leak check (`0` leaked bytes, `0` validation errors) (`PASS`)
 
 ---
 
-## Features (`v1.1.0`)
+## Features (`v1.2.0`)
 
 - **100% pure MIT with zero external dependencies by default:** Links *only* stock VitaSDK stubs (`SceGxm_stub`, `SceDisplay_stub`, `SceKernelDmacMgr_stub`, `SceSysmodule_stub`, `SceLibKernel_stub`). Embedded pure-MIT clear and 2D shaders (source in [shaders/](shaders/)) let clears, 2D HUDs, Dear ImGui, and all 4 examples build and run out of the box with stock VitaSDK alone.
 - **Fast native submission:** Pass-level **driver state shadowing** (skips redundant program, texture, stream, depth, cull, stencil, bias, viewport, and scissor writes), **UBO binding** (`vgxm_bind_*_ubo`), and **pre-resolved `VgxmUniform` direct writes** (`vgxm_uniform_write_fast`).
@@ -92,7 +102,7 @@ include(FetchContent)
 FetchContent_Declare(
     VitaGXM
     GIT_REPOSITORY https://github.com/hypnomalice/VitaGXM.git
-    GIT_TAG        v1.1.0
+    GIT_TAG        v1.2.0
 )
 FetchContent_MakeAvailable(VitaGXM)
 
@@ -114,7 +124,7 @@ cmake --install build
 ```
 Then in any Vita project:
 ```cmake
-find_package(VitaGXM 1.1 REQUIRED)
+find_package(VitaGXM 1.2 REQUIRED)
 target_link_libraries(my_vita_port PRIVATE VitaGXM::VitaGXM)
 ```
 

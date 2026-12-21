@@ -23,7 +23,11 @@
 
 typedef unsigned int ImU32;
 typedef unsigned short ImDrawIdx;
+#ifdef VGXM_TEST_IMGUI_U64_TEXID
+typedef uint64_t ImTextureID;
+#else
 typedef void *ImTextureID;
+#endif
 typedef int ImGuiBackendFlags;
 
 enum ImGuiBackendFlags_ {

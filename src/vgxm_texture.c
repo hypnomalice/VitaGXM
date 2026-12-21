@@ -122,6 +122,12 @@ static void swizzle_level_to_sgx(uint8_t *dst, const uint8_t *src,
                              | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
                 d64[idx] = s64[x];
             }
+        } else if (bpp == 16u) {
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
+                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
+                memcpy(dst + (size_t)idx * 16u, src_row + (size_t)x * 16u, 16u);
+            }
         } else {
             for (uint32_t x = 0; x < w; ++x) {
                 uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
@@ -187,6 +193,7 @@ VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc) {
     if (!tex) return NULL;
 
     const bool is_bc = tex_is_compressed(desc->format);
+    const bool is_pvrt = (desc->format == VGXM_TEX_PVRT2 || desc->format == VGXM_TEX_PVRT4);
     const bool swizzled = desc->swizzled || is_bc;
     const uint32_t mips = (desc->mip_levels > 1u) ? desc->mip_levels : 1u;
     const uint32_t stride = swizzled ? next_pow2(desc->width) : (uint32_t)vgxm_align_up(desc->width, 8u);
@@ -197,7 +204,8 @@ VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc) {
     tex->mip_levels = mips;
     tex->format = desc->format;
     tex->swizzled = swizzled;
-    tex->pre_swizzled = desc->pre_swizzled || is_bc;
+    /* PVRTC is inherently twiddled by spec; DXT1/3/5 linear blocks are auto-swizzled unless pre_swizzled=true */
+    tex->pre_swizzled = desc->pre_swizzled || is_pvrt;
     tex->min_filter = desc->min_filter;
     tex->mag_filter = desc->mag_filter;
     tex->wrap_u = desc->wrap_u;
@@ -283,14 +291,28 @@ VgxmResult vgxm_texture_update(VgxmTexture *tex, uint32_t mip, const void *pixel
     }
 
     uint32_t bpp = tex_bpp(tex->format);
-    if (tex->swizzled && !tex->pre_swizzled && bpp > 0u) {
-        uint32_t pw = next_pow2(lw);
-        uint32_t ph = next_pow2(lh);
-        size_t dst_sz = (size_t)pw * ph * bpp;
-        if (offset + dst_sz > tex->alloc.size) return VGXM_ERR_INVALID_ARG;
-        swizzle_level_to_sgx((uint8_t *)tex->alloc.ptr + offset, (const uint8_t *)pixels,
-                             lw, lh, pw, ph, bpp);
-        return VGXM_OK;
+    if (tex->swizzled && !tex->pre_swizzled) {
+        if (bpp > 0u) {
+            uint32_t pw = next_pow2(lw);
+            uint32_t ph = next_pow2(lh);
+            size_t dst_sz = (size_t)pw * ph * bpp;
+            if (offset + dst_sz > tex->alloc.size) return VGXM_ERR_INVALID_ARG;
+            swizzle_level_to_sgx((uint8_t *)tex->alloc.ptr + offset, (const uint8_t *)pixels,
+                                 lw, lh, pw, ph, bpp);
+            return VGXM_OK;
+        }
+        if (tex->format == VGXM_TEX_DXT1 || tex->format == VGXM_TEX_DXT3 || tex->format == VGXM_TEX_DXT5) {
+            uint32_t blk_bytes = (tex->format == VGXM_TEX_DXT1) ? 8u : 16u;
+            uint32_t bw  = (lw + 3u) / 4u;
+            uint32_t bh  = (lh + 3u) / 4u;
+            uint32_t pbw = (next_pow2(lw) + 3u) / 4u;
+            uint32_t pbh = (next_pow2(lh) + 3u) / 4u;
+            size_t dst_sz = (size_t)pbw * pbh * blk_bytes;
+            if (offset + dst_sz > tex->alloc.size) return VGXM_ERR_INVALID_ARG;
+            swizzle_level_to_sgx((uint8_t *)tex->alloc.ptr + offset, (const uint8_t *)pixels,
+                                 bw, bh, pbw, pbh, blk_bytes);
+            return VGXM_OK;
+        }
     }
 
     if (!tex->swizzled && mip == 0u && tex->stride != lw && bpp > 0u) {

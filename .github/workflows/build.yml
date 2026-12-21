@@ -41,11 +41,15 @@ jobs:
           test -f build/examples/03_shadow_mapping/VitaGXM_Shadow.vpk
           test -f build/examples/04_2d_sprites/VitaGXM_2DSprites.vpk
 
-      - name: Compile-check Dear ImGui pure-MIT backend
+      - name: Compile-check Dear ImGui pure-MIT backend (void* and uint64_t ImTextureID)
         run: |
           "$VITASDK/bin/arm-vita-eabi-g++" -std=c++17 -O2 -Wall -Wextra -Werror \
             -Iinclude -Itests/imgui_compile_check \
-            -c backends/imgui_impl_vitagxm.cpp -o /tmp/imgui_impl_vitagxm.o
+            -c backends/imgui_impl_vitagxm.cpp -o /tmp/imgui_impl_vitagxm_ptr.o
+          "$VITASDK/bin/arm-vita-eabi-g++" -std=c++17 -O2 -Wall -Wextra -Werror \
+            -DVGXM_TEST_IMGUI_U64_TEXID=1 \
+            -Iinclude -Itests/imgui_compile_check \
+            -c backends/imgui_impl_vitagxm.cpp -o /tmp/imgui_impl_vitagxm_u64.o
 
       - name: Consumer integration test (find_package + add_subdirectory + shader packing)
         run: |
@@ -69,7 +73,7 @@ jobs:
           if(USE_SUBDIR)
               add_subdirectory("${VITAGXM_SRC}" vitagxm_sub)
           else()
-              find_package(VitaGXM 1.1 REQUIRED)
+              find_package(VitaGXM 1.2 REQUIRED)
           endif()
           vitagxm_pack_shaders(
               OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test.gxb"

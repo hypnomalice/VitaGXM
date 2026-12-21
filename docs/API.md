@@ -1,4 +1,4 @@
-# VitaGXM 1.1 API Reference
+# VitaGXM 1.2 API Reference
 
 VitaGXM exposes three public headers under `include/vitagxm/`:
 - `<vitagxm/vitagxm.h>` (includes `vitagxm_types.h`) — Core 3D GPU lifecycle, targets, buffers, textures, shaders, pipelines, UBOs, dynamic state, and drawing.
@@ -84,7 +84,7 @@ void vgxm_texture_destroy(VgxmTexture *tex);
 ```
 
 - **Formats:** `RGBA8`, `RGB565`, `RGBA4444`, `RGBA5551`, `U8`, `L8A8`, `DXT1`, `DXT3`, `DXT5`, `PVRT2`, `PVRT4`, `P8_RGBA`, `RGBA16F`, `R16F`.
-- **Automatic Morton Swizzling:** Set `desc.swizzled = true` (with `pre_swizzled = false`) to automatically swizzle linear CPU pixels into PowerVR SGX543 Morton order during upload (`vgxm_texture_update`, `vgxm_texture_update_rect`, and `vgxm_texture_generate_mipmaps`).
+- **Automatic Morton Swizzling:** Set `desc.swizzled = true` (with `pre_swizzled = false`) to automatically swizzle linear CPU pixels into PowerVR SGX543 Morton order during upload (`vgxm_texture_update`, `vgxm_texture_update_rect`, and `vgxm_texture_generate_mipmaps`). Standard linear `.dds` `DXT1`/`DXT3`/`DXT5` blocks are also automatically Morton-swizzled into 4×4 block order unless `desc.pre_swizzled = true` is set.
 
 ---
 
@@ -177,5 +177,5 @@ Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,02
 
 - **Dear ImGui Renderer Backend:** [backends/imgui_impl_vitagxm.h](../backends/imgui_impl_vitagxm.h) / [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp) — Pure-MIT Dear ImGui renderer with zero `vitaGL` dependency.
 - **On-Device Shader Baker:** [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VGXMB0002`) — Compiles `ux0:data/vgxm_baker/in/*.cg` to `ux0:data/vgxm_baker/out/*.gxp` on a dev Vita so shipping games stay pure-MIT.
-- **Hardware Readback Self-Test:** [tests/hw_selftest/](../tests/hw_selftest/) (`VGXMT0001`) — Automated 6-path GPU pixel readback suite (`swizzle`, `P8_RGBA` palette swap, `RGBA16F` HDR, vertex+fragment UBOs, `vgxm_draw_instanced`, `4x MSAA`).
+- **Hardware Readback Self-Test:** [tests/hw_selftest/](../tests/hw_selftest/) (`VGXMT0001`) — Automated 12-path GPU pixel readback suite (`swizzle`, `P8_RGBA` palette swap, `RGBA16F` HDR, vertex+fragment UBOs, `vgxm_draw_instanced`, `4x MSAA`, `DXT1/3/5`, `PVRT4`, swizzled mipmaps `0..4`, vertex texture fetch, `>65K` non-indexed draws, `preserve_depth` + 120-frame leak-free allocator stress).
 - **VitaGXM vs vitaGL Benchmark:** [benchmarks/vitagxm_vs_vitagl/](../benchmarks/vitagxm_vs_vitagl/) — Reproducible 1,032-draw hardware benchmark.

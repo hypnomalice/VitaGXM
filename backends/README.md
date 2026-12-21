@@ -5,8 +5,9 @@
 ## Quick Integration
 
 1. Add `backends/imgui_impl_vitagxm.cpp` to your CMake target alongside your Dear ImGui sources (`imgui.cpp`, `imgui_draw.cpp`, `imgui_tables.cpp`, `imgui_widgets.cpp`).
-2. Link `VitaGXM::VitaGXM`.
-3. Call the backend hooks around your frame:
+2. Add `-DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` (Dear ImGui `v1.91+` calls POSIX `fork/execvp/waitpid` otherwise, which VitaSDK does not provide).
+3. Link `VitaGXM::VitaGXM`.
+4. Call the backend hooks around your frame:
 
 ```cpp
 #include "imgui.h"
@@ -31,7 +32,18 @@ ImGui_ImplVitaGXM_Shutdown();
 ImGui::DestroyContext();
 ```
 
+## Live Hardware Demo (`backends/example_imgui/`)
+
+A complete pure-MIT PS Vita demo rendering an offscreen 3D `VgxmTarget` FBO inside `ImGui::Image()` alongside `ImGui::ShowDemoWindow()` is included in [example_imgui/](example_imgui/):
+
+```sh
+cmake -S backends/example_imgui -B build-imgui \
+  -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake \
+  -DIMGUI_DIR=/path/to/imgui
+cmake --build build-imgui -j
+```
+
 ## Notes
-- `ImTextureID` is a `const VgxmTexture *` pointer (pass `reinterpret_cast<ImTextureID>(my_vgxm_tex)` to `ImGui::Image()`).
+- Works out of the box with both older Dear ImGui (`ImTextureID = void*`) and Dear ImGui `v1.91+` (`ImTextureID = ImU64`, verified on retail PS Vita hardware with `v1.91.6`).
 - Uses VitaGXM's embedded pure-MIT `batch2d` `.gxp` bytecode via `vgxm_builtin_2d_shaders()`, so it works out of the box with `VITAGXM_ENABLE_RUNTIME_CG=OFF`.
 - Per-command clipping uses hardware `vgxm_set_scissor()`, and geometry streams directly through `vgxm_alloc_transient()`.
