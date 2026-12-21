@@ -30,12 +30,12 @@ jobs:
 
       - name: Verify install layout and example VPKs
         run: |
-          cmake --install build --prefix /tmp/vitagxm-install
-          test -f /tmp/vitagxm-install/lib/libVitaGXM.a
-          test -f /tmp/vitagxm-install/include/vitagxm/vitagxm.h
-          test -f /tmp/vitagxm-install/include/vitagxm/vitagxm_2d.h
-          test -f /tmp/vitagxm-install/include/vitagxm/vitagxm_math.h
-          test -f /tmp/vitagxm-install/lib/cmake/VitaGXM/VitaGXMConfig.cmake
+          cmake --install build --prefix "$VITASDK/arm-vita-eabi"
+          test -f "$VITASDK/arm-vita-eabi/lib/libVitaGXM.a"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_2d.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_math.h"
+          test -f "$VITASDK/arm-vita-eabi/lib/cmake/VitaGXM/VitaGXMConfig.cmake"
           test -f build/examples/01_textured_cube/VitaGXM_Cube.vpk
           test -f build/examples/02_feature_stress/VitaGXM_Stress.vpk
           test -f build/examples/03_shadow_mapping/VitaGXM_Shadow.vpk
@@ -70,8 +70,7 @@ jobs:
           EOF
 
           cmake -S /tmp/consumer-src -B /tmp/consumer-find \
-            -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
-            -DCMAKE_PREFIX_PATH=/tmp/vitagxm-install
+            -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake"
           cmake --build /tmp/consumer-find -j"$(nproc)"
 
           cmake -S /tmp/consumer-src -B /tmp/consumer-sub \
