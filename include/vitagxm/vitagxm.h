@@ -36,6 +36,23 @@ void vgxm_wait_idle(void);
 /** Enable or disable VSync on display queue presentation. */
 void vgxm_set_vsync(bool enabled);
 
+/**
+ * Configure hardware YUV color-space conversion profile for CSC slot `csc_index` (0 or 1).
+ * VitaGXM defaults CSC0 to BT.601 Standard and CSC1 to BT.709 Standard during vgxm_init().
+ */
+VgxmResult vgxm_set_yuv_profile(uint32_t csc_index, SceGxmYuvProfile profile);
+
+/**
+ * Change internal render resolution dynamically (must be called outside vgxm_begin_frame()).
+ * Pass (0, 0) or (960, 544) to restore native 960x544 rendering with zero extra FBO overhead.
+ * When scaled (e.g. 720x408), vgxm_begin_pass(NULL, ...) renders to the scaled target and
+ * vgxm_end_frame() automatically bilinearly upscales to 960x544 unless vgxm_begin_native_pass() was used.
+ */
+VgxmResult vgxm_set_render_resolution(uint32_t width, uint32_t height);
+
+/** Query the active internal render resolution (returns 960x544 when unscaled). */
+void vgxm_get_render_resolution(uint32_t *out_w, uint32_t *out_h);
+
 /** Copy the latest frame telemetry and GPU pool usage statistics. */
 void vgxm_get_stats(VgxmStats *out_stats);
 
@@ -81,11 +98,20 @@ void vgxm_target_size(const VgxmTarget *target, uint32_t *out_w, uint32_t *out_h
 VgxmColorFormat vgxm_target_color_format(const VgxmTarget *target);
 
 /**
- * Begin a render pass targeting `target`, or pass NULL for the native 960x544 swapchain.
+ * Begin a render pass targeting `target`, or pass NULL for the active main render resolution
+ * (native 960x544 by default, or the scaled internal target when render_width/render_height are set).
  * Depth/stencil clears use SGX543 tile background clear when clear_depth/clear_stencil is set;
  * color clears use the built-in pure-MIT fullscreen clear pipeline.
  */
 VgxmResult vgxm_begin_pass(VgxmTarget *target, const VgxmClear *clear);
+
+/**
+ * Begin a native 960x544 swapchain pass explicitly (e.g. for crisp native-resolution HUD/UI
+ * on top of a scaled 3D scene). When `blit_scaled` is true and internal resolution scaling is
+ * active, automatically blits the scaled scene fullscreen before returning so you can draw
+ * crisp 960x544 2D/ImGui/debug overlays right on top, then call vgxm_end_pass().
+ */
+VgxmResult vgxm_begin_native_pass(bool blit_scaled);
 
 /**
  * Issue a mid-pass color, depth, and/or stencil clear respecting the active scissor rectangle.
@@ -158,6 +184,31 @@ VgxmResult vgxm_texture_generate_mipmaps(VgxmTexture *tex, const void *base_rgba
 /** Configure texture filtering and wrap modes. */
 void vgxm_texture_set_sampler(VgxmTexture *tex, VgxmFilter min_f, VgxmFilter mag_f,
                               VgxmWrap wrap_u, VgxmWrap wrap_v);
+
+/**
+ * Configure hardware mipmap filtering and LOD bias (0..63; 31 = neutral 0.0 bias on SGX543,
+ * < 31 sharper / negative bias, > 31 softer / positive bias).
+ */
+void vgxm_texture_set_mip_filter(VgxmTexture *tex, VgxmMipFilter mip_filter, uint32_t lod_bias);
+
+/** Query the current raw SceGxm LOD bias register value (0..63). */
+uint32_t vgxm_texture_get_lod_bias(const VgxmTexture *tex);
+
+/** Create a 6-face swizzled cubemap texture (+X, -X, +Y, -Y, +Z, -Z) for samplerCUBE. */
+VgxmTexture *vgxm_texture_create_cube(const VgxmCubeTextureDesc *desc);
+
+/** Upload/replace mip level `mip` of cubemap face `face` (auto Morton-swizzles unless pre_swizzled). */
+VgxmResult vgxm_texture_update_cube_face(VgxmTexture *tex, VgxmCubeFace face, uint32_t mip,
+                                         const void *pixels, size_t bytes);
+
+/**
+ * Wrap an externally owned GPU-mapped buffer (such as SceAvPlayer YUV420P2 video frames)
+ * as a zero-copy VgxmTexture. Destroy with vgxm_texture_destroy() (does not free `gpu_ptr`).
+ */
+VgxmTexture *vgxm_texture_wrap_external(const VgxmTextureDesc *desc, void *gpu_ptr);
+
+/** Repoint an externally wrapped VgxmTexture to a new GPU-mapped frame buffer with zero copies. */
+VgxmResult vgxm_texture_set_external_data(VgxmTexture *tex, void *gpu_ptr);
 
 /** Destroy a texture (safely deferred until in-flight GPU frames finish). */
 void vgxm_texture_destroy(VgxmTexture *tex);

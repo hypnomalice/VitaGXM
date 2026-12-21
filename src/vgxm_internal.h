@@ -91,9 +91,13 @@ struct VgxmTexture {
     VgxmTextureFormat format;
     bool              swizzled;
     bool              pre_swizzled;
+    bool              is_cube;
+    bool              external_mem; /* true for zero-copy wrapped buffers (e.g. SceAvPlayer) */
     bool              borrowed; /* true for VgxmTarget's color/depth texture views */
+    size_t            cube_face_stride;
     VgxmFilter        min_filter;
     VgxmFilter        mag_filter;
+    VgxmMipFilter     mip_filter;
     VgxmWrap          wrap_u;
     VgxmWrap          wrap_v;
 };
@@ -240,6 +244,17 @@ typedef struct {
     VgxmAlloc            clear_quad_vbo;
     VgxmAlloc            clear_quad_ibo;
 
+    /* Optional internal resolution scaling (0 = native 960x544) */
+    uint32_t             render_w;
+    uint32_t             render_h;
+    bool                 present_nearest;
+    VgxmTarget          *scaled_target;
+    bool                 scaled_pass_rendered;
+    VgxmShader          *blit_vs;
+    VgxmShader          *blit_fs;
+    VgxmPipeline        *blit_pipe;
+    VgxmUniform          blit_u_inv_size;
+
     /* Active pass state & driver shadow cache */
     VgxmTarget          *active_target;
     uint32_t             pass_w;
@@ -281,6 +296,9 @@ VgxmResult  vgxm_clear_init_builtin(void);
 void        vgxm_clear_shutdown(void);
 void        vgxm_clear_draw(const VgxmClear *clear);
 bool        vgxm_2d_is_initialized(void);
+bool        vgxm_2d_in_batch(void);
+VgxmResult  vgxm_scaled_blit_fullscreen(void);
+void        vgxm_scaled_shutdown(void);
 
 SceGxmTextureAddrMode vgxm_to_gxm_wrap(VgxmWrap w);
 SceGxmTextureFilter   vgxm_to_gxm_filter(VgxmFilter f);

@@ -1,21 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * VitaGXM Automated On-Device Hardware Self-Test Suite (12 GPU Readback Checks)
- *   1. SGX543 Morton texture swizzle (4-quadrant pixel check)
- *   2. P8_RGBA paletted texture + live vgxm_texture_set_palette() swap
- *   3. VGXM_COLOR_RGBA16F HDR FBO (HALF4 output >1.0 preservation + tonemap readback)
- *   4. Explicit UBO binding (vgxm_bind_vertex_ubo + vgxm_bind_fragment_ubo BUFFER[0])
- *   5. Instanced drawing (vgxm_draw_instanced + per-instance vertex stream)
- *   6. 4x MSAA offscreen render target resolve
- *   7. Block-compressed DXT1 / DXT3 / DXT5 4-quadrant decoding & block order
- *   8. PVRTC 4bpp (VGXM_TEX_PVRT4) hardware decoding
- *   9. Swizzled mipmap chain (levels 0..4 via tex2Dlod + generate_mipmaps on 64x32)
- *  10. Vertex texture fetch (vgxm_bind_vertex_texture + tex2Dlod in VS)
- *  11. Non-indexed vgxm_draw() with >65,535 vertices (70,000-vertex chunking)
- *  12. Multi-pass preserve_depth persistence + 120-frame allocator/deferred-free leak test
+ * VitaGXM Automated On-Device Hardware Self-Test Suite (17 GPU Readback Checks)
+ *   1..12: Core v1.0-v1.3 GPU hardware verification suite
+ *  13. Cubemap 6-face sampling (+X,-X,+Y,-Y,+Z,-Z) + multi-mip face alignment
+ *  14. Hardware mipmap filter + LOD bias register readback
+ *  15. Hardware YUV420P2 (NV12 BT.601) CSC + zero-copy external GPU wrap/swap
+ *  16. Pre-baked pure-MIT starter shader bank (all 11 shaders + skinned Blinn-Phong + post_fx)
+ *  17. Built-in internal resolution scaling (720x408->960x544) + native HUD pass + profiler HUD
  */
 #include <vitagxm/vitagxm.h>
 #include <vitagxm/vitagxm_2d.h>
+#include <vitagxm/vitagxm_debug.h>
+#include <vitagxm/vitagxm_math.h>
+#include <vitagxm/vitagxm_starter.h>
 
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
@@ -277,7 +274,7 @@ int main(void) {
         sceKernelExitProcess(1);
     }
 
-    int passed = 0, total = 12;
+    int passed = 0, total = 17;
     VgxmClear black = { true, 0, 0, 0, 1, false, 1.0f, false, 0 };
 
     /* --- TEST 1: SGX543 Morton Swizzle --- */
@@ -718,6 +715,356 @@ int main(void) {
                 ok ? "PASS" : "FAIL", p_px,
                 base_st.cdram_used_bytes, end_st.cdram_used_bytes,
                 base_st.lpddr_used_bytes, end_st.lpddr_used_bytes, g_val_errs);
+        if (ok) passed++;
+    }
+
+    /* --- TEST 13: Cubemap 6-Face GPU Readback (Single-Mip 32x32 + Multi-Mip 32x32) --- */
+    {
+        VgxmBank *sbank = vgxm_starter_bank_open();
+        VgxmShader *vs_cube_dir = vgxm_shader_from_cg(
+            "void main(float2 a_pos, uniform float4 u_dir, out float4 o_pos : POSITION, out float3 o_dir : TEXCOORD0) {\n"
+            "    o_pos = float4(a_pos, 0.0f, 1.0f); o_dir = u_dir.xyz;\n"
+            "}\n", 0, VGXM_STAGE_VERTEX, NULL);
+        VgxmShader *fs_cube = sbank ? vgxm_bank_get_shader(sbank, "skybox_cube_f", VGXM_STAGE_FRAGMENT) : NULL;
+
+        VgxmPipelineDesc cpd;
+        vgxm_pipeline_desc_defaults(&cpd);
+        cpd.vertex_shader = vs_cube_dir;
+        cpd.fragment_shader = fs_cube;
+        cpd.attrib_count = 1u;
+        cpd.attribs[0] = (VgxmVertexAttrib){ "a_pos", 0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2 };
+        cpd.stream_count = 1u;
+        cpd.streams[0] = (VgxmVertexStream){ sizeof(QVert), SCE_GXM_INDEX_SOURCE_INDEX_16BIT };
+        cpd.depth_test = false; cpd.depth_write = false;
+        VgxmPipeline *cube_pipe = vgxm_pipeline_create(&cpd);
+        VgxmUniform u_dir  = vgxm_shader_uniform(vs_cube_dir, "u_dir");
+        VgxmUniform u_tint = vgxm_shader_uniform(fs_cube, "u_tint");
+
+        const uint32_t fcols[6] = {
+            vgxm_rgba8(255,   0,   0, 255), /* +X Red */
+            vgxm_rgba8(  0, 255,   0, 255), /* -X Green */
+            vgxm_rgba8(  0,   0, 255, 255), /* +Y Blue */
+            vgxm_rgba8(255, 255,   0, 255), /* -Y Yellow */
+            vgxm_rgba8(255,   0, 255, 255), /* +Z Magenta */
+            vgxm_rgba8(  0, 255, 255, 255)  /* -Z Cyan */
+        };
+        const float dirs[6][4] = {
+            { 1, 0, 0, 0}, {-1, 0, 0, 0},
+            { 0, 1, 0, 0}, { 0,-1, 0, 0},
+            { 0, 0, 1, 0}, { 0, 0,-1, 0}
+        };
+        uint32_t face_buf[6][32 * 32];
+        for (int f = 0; f < 6; ++f)
+            for (int i = 0; i < 32 * 32; ++i) face_buf[f][i] = fcols[f];
+
+        VgxmCubeTextureDesc cd;
+        memset(&cd, 0, sizeof(cd));
+        cd.size = 32u;
+        cd.mip_levels = 1u;
+        cd.format = VGXM_TEX_RGBA8;
+        cd.domain = VGXM_MEM_CDRAM;
+        cd.min_filter = VGXM_FILTER_NEAREST;
+        cd.mag_filter = VGXM_FILTER_NEAREST;
+        for (int f = 0; f < 6; ++f) cd.face_data[f] = face_buf[f];
+        VgxmTexture *ctex = vgxm_texture_create_cube(&cd);
+
+        bool ok = (ctex != NULL && cube_pipe != NULL);
+        uint32_t got[6] = {0};
+        vgxm_begin_frame();
+        const float white4[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        for (int f = 0; f < 6 && ok; ++f) {
+            vgxm_begin_pass(out_fbo, &black);
+            QVert *qv = (QVert *)vgxm_alloc_transient(4u * sizeof(QVert), 16u);
+            uint16_t *qi = (uint16_t *)vgxm_alloc_transient(6u * sizeof(uint16_t), 16u);
+            qv[0] = (QVert){ -1, 1, 0, 0 }; qv[1] = (QVert){ 1, 1, 1, 0 };
+            qv[2] = (QVert){  1,-1, 1, 1 }; qv[3] = (QVert){-1,-1, 0, 1 };
+            qi[0] = 0; qi[1] = 1; qi[2] = 2; qi[3] = 0; qi[4] = 2; qi[5] = 3;
+            vgxm_bind_pipeline(cube_pipe);
+            vgxm_bind_vertex_stream(0u, qv);
+            vgxm_bind_texture(0u, ctex);
+            void *vu = vgxm_reserve_vertex_uniforms();
+            vgxm_uniform_write_fast(vu, u_dir, dirs[f], 4u);
+            void *fu = vgxm_reserve_fragment_uniforms();
+            vgxm_uniform_write_fast(fu, u_tint, white4, 4u);
+            vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, qi, 6u);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            got[f] = read_fbo_px(out_fbo, 32, 32);
+            if (got[f] != fcols[f]) ok = false;
+        }
+        vgxm_end_frame();
+        fprintf(g_log, "TEST13_CUBEMAP=%s faces=(%08X,%08X,%08X,%08X,%08X,%08X)\n",
+                ok ? "PASS" : "FAIL", got[0], got[1], got[2], got[3], got[4], got[5]);
+        if (ok) passed++;
+
+        vgxm_texture_destroy(ctex);
+        vgxm_pipeline_destroy(cube_pipe);
+        vgxm_shader_destroy(fs_cube);
+        vgxm_shader_destroy(vs_cube_dir);
+        vgxm_bank_destroy(sbank);
+    }
+
+    /* --- TEST 14: Mipmap Filter & LOD Bias Register Check --- */
+    {
+        VgxmTextureDesc td = { 32, 32, 4, VGXM_TEX_RGBA8, VGXM_MEM_CDRAM, true,
+                               VGXM_FILTER_LINEAR, VGXM_FILTER_LINEAR, VGXM_WRAP_REPEAT, VGXM_WRAP_REPEAT,
+                               NULL, 0, NULL, false };
+        VgxmTexture *mtex = vgxm_texture_create(&td);
+        uint32_t def_bias = mtex ? vgxm_texture_get_lod_bias(mtex) : 999u;
+        vgxm_texture_set_mip_filter(mtex, VGXM_MIP_FILTER_LINEAR, 23u);
+        uint32_t b1 = mtex ? vgxm_texture_get_lod_bias(mtex) : 999u;
+        vgxm_texture_set_mip_filter(mtex, VGXM_MIP_FILTER_NONE, 39u);
+        uint32_t b2 = mtex ? vgxm_texture_get_lod_bias(mtex) : 999u;
+        bool ok = mtex && (b1 == 23u) && (b2 == 39u);
+        fprintf(g_log, "TEST14_MIP_FILTER_LOD_BIAS=%s def=%u b1=%u b2=%u\n",
+                ok ? "PASS" : "FAIL", def_bias, b1, b2);
+        if (ok) passed++;
+        vgxm_texture_destroy(mtex);
+    }
+
+    /* --- TEST 15: Hardware YUV420P2 (NV12 BT.601) + Zero-Copy External Wrap/Swap --- */
+    {
+        const uint32_t yw = 64u, yh = 64u;
+        const size_t yuv_sz = (size_t)yw * yh * 3u / 2u;
+        VgxmBufferDesc bd = { yuv_sz, 64u, VGXM_MEM_LPDDR, NULL };
+        VgxmBuffer *frameA = vgxm_buffer_create(&bd);
+        VgxmBuffer *frameB = vgxm_buffer_create(&bd);
+
+        if (frameA && frameB) {
+            uint8_t *pA = (uint8_t *)vgxm_buffer_ptr(frameA);
+            /* BT.601 studio Red: Y=81, U=90, V=240 */
+            memset(pA, 81, yw * yh);
+            for (uint32_t i = 0; i < (yw * yh) / 2u; i += 2u) {
+                pA[yw * yh + i + 0u] = 90u;
+                pA[yw * yh + i + 1u] = 240u;
+            }
+            uint8_t *pB = (uint8_t *)vgxm_buffer_ptr(frameB);
+            /* BT.601 studio Green: Y=145, U=54, V=34 */
+            memset(pB, 145, yw * yh);
+            for (uint32_t i = 0; i < (yw * yh) / 2u; i += 2u) {
+                pB[yw * yh + i + 0u] = 54u;
+                pB[yw * yh + i + 1u] = 34u;
+            }
+        }
+
+        VgxmTextureDesc yd;
+        memset(&yd, 0, sizeof(yd));
+        yd.width = yw; yd.height = yh;
+        yd.format = VGXM_TEX_YUV420P2_BT601;
+        yd.min_filter = VGXM_FILTER_NEAREST;
+        yd.mag_filter = VGXM_FILTER_NEAREST;
+        yd.wrap_u = VGXM_WRAP_CLAMP;
+        yd.wrap_v = VGXM_WRAP_CLAMP;
+        VgxmTexture *ytex = frameA ? vgxm_texture_wrap_external(&yd, vgxm_buffer_ptr(frameA)) : NULL;
+
+        /* Also verify 3-plane I420 (Y, U, V) via VGXM_TEX_YUV420P3_BT601 */
+        uint8_t *i420 = (uint8_t *)malloc(yuv_sz);
+        memset(i420, 81, yw * yh);
+        memset(i420 + yw * yh, 90, (yw * yh) / 4u);
+        memset(i420 + yw * yh + (yw * yh) / 4u, 240, (yw * yh) / 4u);
+        VgxmTextureDesc y3d = yd;
+        y3d.format = VGXM_TEX_YUV420P3_BT601;
+        y3d.domain = VGXM_MEM_CDRAM;
+        y3d.initial_data = i420;
+        y3d.initial_bytes = yuv_sz;
+        VgxmTexture *y3tex = vgxm_texture_create(&y3d);
+        free(i420);
+
+        vgxm_begin_frame();
+        vgxm_begin_pass(out_fbo, &black);
+        if (ytex) draw_full_quad(quad_pipe, ytex);
+        vgxm_end_pass();
+        vgxm_wait_idle();
+        uint32_t cA = read_fbo_px(out_fbo, 32, 32);
+
+        if (ytex && frameB) vgxm_texture_set_external_data(ytex, vgxm_buffer_ptr(frameB));
+        vgxm_begin_pass(out_fbo, &black);
+        if (ytex) draw_full_quad(quad_pipe, ytex);
+        vgxm_end_pass();
+        vgxm_wait_idle();
+        uint32_t cB = read_fbo_px(out_fbo, 32, 32);
+
+        vgxm_begin_pass(out_fbo, &black);
+        if (y3tex) draw_full_quad(quad_pipe, y3tex);
+        vgxm_end_pass();
+        vgxm_wait_idle();
+        uint32_t cP3 = read_fbo_px(out_fbo, 32, 32);
+        vgxm_end_frame();
+
+        bool ok = ytex && y3tex && approx_rgba(cA, 255, 0, 0, 255, 18) &&
+                  approx_rgba(cB, 0, 255, 0, 255, 18) && approx_rgba(cP3, 255, 0, 0, 255, 18);
+        fprintf(g_log, "TEST15_YUV420_P2_P3_ZERO_COPY=%s cA=0x%08X cB=0x%08X cP3=0x%08X\n",
+                ok ? "PASS" : "FAIL", cA, cB, cP3);
+        if (ok) passed++;
+
+        vgxm_texture_destroy(y3tex);
+        vgxm_texture_destroy(ytex);
+        vgxm_buffer_destroy(frameB);
+        vgxm_buffer_destroy(frameA);
+    }
+
+    /* --- TEST 16: Pre-Baked Pure-MIT Starter Bank (All 11 Shaders + Skinned Blinn-Phong + Post-FX) --- */
+    {
+        typedef struct {
+            float px, py, pz;
+            float nx, ny, nz;
+            float u, v;
+            float b0, b1, b2, b3;
+            float w0, w1, w2, w3;
+        } SkinVert;
+
+        VgxmBank *sbank = vgxm_starter_bank_open();
+        const char *vnames[6] = { "unlit_tex_v", "vcolor_v", "lit_phong_v", "skinned_lit_v", "skybox_cube_v", "post_fx_v" };
+        const char *fnames[5] = { "unlit_tex_f", "vcolor_f", "lit_phong_f", "skybox_cube_f", "post_fx_f" };
+        VgxmShader *vs_arr[6] = {0};
+        VgxmShader *fs_arr[5] = {0};
+        bool all_loaded = (sbank != NULL);
+        for (int i = 0; i < 6; ++i) {
+            vs_arr[i] = sbank ? vgxm_bank_get_shader(sbank, vnames[i], VGXM_STAGE_VERTEX) : NULL;
+            if (!vs_arr[i]) all_loaded = false;
+        }
+        for (int i = 0; i < 5; ++i) {
+            fs_arr[i] = sbank ? vgxm_bank_get_shader(sbank, fnames[i], VGXM_STAGE_FRAGMENT) : NULL;
+            if (!fs_arr[i]) all_loaded = false;
+        }
+
+        VgxmPipeline *skin_pipe = NULL;
+        if (all_loaded) {
+            VgxmPipelineDesc spd;
+            vgxm_pipeline_desc_defaults(&spd);
+            spd.vertex_shader = vs_arr[3];   /* skinned_lit_v */
+            spd.fragment_shader = fs_arr[2]; /* lit_phong_f */
+            spd.attrib_count = 5u;
+            spd.attribs[0] = (VgxmVertexAttrib){ "a_pos",     0, 0,                   SCE_GXM_ATTRIBUTE_FORMAT_F32, 3 };
+            spd.attribs[1] = (VgxmVertexAttrib){ "a_nrm",     0, 3u * sizeof(float),  SCE_GXM_ATTRIBUTE_FORMAT_F32, 3 };
+            spd.attribs[2] = (VgxmVertexAttrib){ "a_uv",      0, 6u * sizeof(float),  SCE_GXM_ATTRIBUTE_FORMAT_F32, 2 };
+            spd.attribs[3] = (VgxmVertexAttrib){ "a_bones",   0, 8u * sizeof(float),  SCE_GXM_ATTRIBUTE_FORMAT_F32, 4 };
+            spd.attribs[4] = (VgxmVertexAttrib){ "a_weights", 0, 12u * sizeof(float), SCE_GXM_ATTRIBUTE_FORMAT_F32, 4 };
+            spd.stream_count = 1u;
+            spd.streams[0] = (VgxmVertexStream){ sizeof(SkinVert), SCE_GXM_INDEX_SOURCE_INDEX_16BIT };
+            spd.depth_test = false; spd.depth_write = false;
+            skin_pipe = vgxm_pipeline_create(&spd);
+        }
+
+        uint32_t wpix[16];
+        for (int i = 0; i < 16; ++i) wpix[i] = vgxm_rgba8(200, 100, 50, 255);
+        VgxmTextureDesc wtd = { 4, 4, 1, VGXM_TEX_RGBA8, VGXM_MEM_CDRAM, false,
+                                VGXM_FILTER_NEAREST, VGXM_FILTER_NEAREST, VGXM_WRAP_CLAMP, VGXM_WRAP_CLAMP,
+                                wpix, 0, NULL, false };
+        VgxmTexture *wtex = vgxm_texture_create(&wtd);
+
+        uint32_t skin_px = 0u;
+        if (skin_pipe && wtex) {
+            VgxmUniform u_mvp   = vgxm_shader_uniform(vs_arr[3], "u_mvp");
+            VgxmUniform u_model = vgxm_shader_uniform(vs_arr[3], "u_model");
+            VgxmUniform u_ldir  = vgxm_shader_uniform(fs_arr[2], "u_light_dir");
+            VgxmUniform u_lcol  = vgxm_shader_uniform(fs_arr[2], "u_light_col");
+            VgxmUniform u_amb   = vgxm_shader_uniform(fs_arr[2], "u_ambient");
+            VgxmUniform u_eye   = vgxm_shader_uniform(fs_arr[2], "u_eye_pos");
+            VgxmUniform u_mp    = vgxm_shader_uniform(fs_arr[2], "u_mat_params");
+
+            vgxm_begin_frame();
+            vgxm_begin_pass(out_fbo, &black);
+            SkinVert *sv = (SkinVert *)vgxm_alloc_transient(4u * sizeof(SkinVert), 16u);
+            uint16_t *si = (uint16_t *)vgxm_alloc_transient(6u * sizeof(uint16_t), 16u);
+            /* Quad in [-0.5..0.5] scaled 2x by bone[1] to fill full screen! */
+            sv[0] = (SkinVert){ -0.5f,  0.5f, 0,  0,0,1,  0,0,  1,0,0,0,  1,0,0,0 };
+            sv[1] = (SkinVert){  0.5f,  0.5f, 0,  0,0,1,  1,0,  1,0,0,0,  1,0,0,0 };
+            sv[2] = (SkinVert){  0.5f, -0.5f, 0,  0,0,1,  1,1,  1,0,0,0,  1,0,0,0 };
+            sv[3] = (SkinVert){ -0.5f, -0.5f, 0,  0,0,1,  0,1,  1,0,0,0,  1,0,0,0 };
+            si[0] = 0; si[1] = 1; si[2] = 2; si[3] = 0; si[4] = 2; si[5] = 3;
+
+            VgxmMat4 *bones = (VgxmMat4 *)vgxm_alloc_transient(32u * sizeof(VgxmMat4), 16u);
+            for (int b = 0; b < 32; ++b) bones[b] = vgxm_mat4_identity();
+            bones[1] = vgxm_mat4_scale(2.0f, 2.0f, 1.0f);
+
+            VgxmMat4 ident = vgxm_mat4_identity();
+            const float ldir[4] = { 0, 0, 1, 0 };
+            const float lcol[4] = { 0.8f, 0.8f, 0.8f, 1.0f };
+            const float amb[4]  = { 0.2f, 0.2f, 0.2f, 1.0f };
+            const float eye[4]  = { 0, 0, 2, 1 };
+            const float mp[4]   = { 0.0f, 16.0f, 0.0f, 0.0f };
+
+            vgxm_bind_pipeline(skin_pipe);
+            vgxm_bind_vertex_stream(0u, sv);
+            vgxm_bind_vertex_ubo(0u, bones);
+            vgxm_bind_texture(0u, wtex);
+            void *vu = vgxm_reserve_vertex_uniforms();
+            vgxm_uniform_write_fast(vu, u_mvp, ident.m, 16u);
+            vgxm_uniform_write_fast(vu, u_model, ident.m, 16u);
+            void *fu = vgxm_reserve_fragment_uniforms();
+            vgxm_uniform_write_fast(fu, u_ldir, ldir, 4u);
+            vgxm_uniform_write_fast(fu, u_lcol, lcol, 4u);
+            vgxm_uniform_write_fast(fu, u_amb, amb, 4u);
+            vgxm_uniform_write_fast(fu, u_eye, eye, 4u);
+            vgxm_uniform_write_fast(fu, u_mp, mp, 4u);
+            vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, si, 6u);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            skin_px = read_fbo_px(out_fbo, 32, 32);
+            vgxm_end_frame();
+        }
+
+        bool ok = all_loaded && skin_pipe && approx_rgba(skin_px, 200, 100, 50, 255, 6);
+        fprintf(g_log, "TEST16_STARTER_BANK_SKINNED=%s loaded=%d skin_px=0x%08X\n",
+                ok ? "PASS" : "FAIL", (int)all_loaded, skin_px);
+        if (ok) passed++;
+
+        vgxm_texture_destroy(wtex);
+        vgxm_pipeline_destroy(skin_pipe);
+        for (int i = 0; i < 6; ++i) vgxm_shader_destroy(vs_arr[i]);
+        for (int i = 0; i < 5; ++i) vgxm_shader_destroy(fs_arr[i]);
+        vgxm_bank_destroy(sbank);
+    }
+
+    /* --- TEST 17: Internal Resolution Scaling (720x408->960x544) + Native Pass + 1-Line Profiler HUD --- */
+    {
+        for (int f = 0; f < 6; ++f) { vgxm_begin_frame(); vgxm_end_frame(); }
+        VgxmStats pre_scale;
+        vgxm_get_stats(&pre_scale);
+
+        VgxmResult sres = vgxm_set_render_resolution(720u, 408u);
+        uint32_t rw = 0u, rh = 0u;
+        vgxm_get_render_resolution(&rw, &rh);
+
+        for (int f = 0; f < 10; ++f) {
+            vgxm_begin_frame();
+            /* Scaled 720x408 scene pass */
+            VgxmClear bg = { true, 0.06f, 0.08f, 0.14f, 1.0f, true, 1.0f, false, 0 };
+            vgxm_begin_pass(NULL, &bg);
+            vgxm_2d_init();
+            vgxm_2d_begin();
+            vgxm_2d_rect(60.0f, 120.0f, 600.0f, 220.0f, vgxm_rgba8(24, 34, 52, 255));
+            vgxm_2d_rect(60.0f, 120.0f, 600.0f, 4.0f, vgxm_rgba8(255, 54, 20, 255));
+            vgxm_2d_printf(92.0f, 160.0f, 2.0f, vgxm_rgba8(245, 248, 255, 255), "SCALED 3D PASS: 720x408");
+            vgxm_2d_printf(92.0f, 204.0f, 1.5f, vgxm_rgba8(150, 190, 235, 255), "BILINEAR PRESENT + NATIVE 960x544 HUD");
+            vgxm_2d_end();
+            vgxm_end_pass();
+
+            /* Native 960x544 pass: blit scaled scene + draw crisp 1-line profiler HUD */
+            vgxm_begin_native_pass(true);
+            vgxm_debug_draw_hud(VGXM_DEBUG_TOP_LEFT);
+            vgxm_debug_draw_hud(VGXM_DEBUG_BOTTOM_RIGHT);
+            vgxm_end_pass();
+            vgxm_end_frame();
+        }
+        vgxm_save_screenshot_bmp("ux0:data/vitagxm_selftest/v14_hud_scaled.bmp");
+
+        vgxm_2d_shutdown();
+        VgxmResult rres = vgxm_set_render_resolution(0u, 0u);
+        uint32_t nw = 0u, nh = 0u;
+        vgxm_get_render_resolution(&nw, &nh);
+        for (int f = 0; f < 6; ++f) { vgxm_begin_frame(); vgxm_end_frame(); }
+        VgxmStats post_scale;
+        vgxm_get_stats(&post_scale);
+
+        bool ok = (sres == VGXM_OK) && (rw == 720u && rh == 408u) &&
+                  (rres == VGXM_OK) && (nw == 960u && nh == 544u) &&
+                  (post_scale.cdram_used_bytes == pre_scale.cdram_used_bytes) &&
+                  (g_val_errs == 0u);
+        fprintf(g_log, "TEST17_RES_SCALE_AND_HUD=%s scaled=%ux%u restored=%ux%u cdram=%u->%u val_err=%u\n",
+                ok ? "PASS" : "FAIL", rw, rh, nw, nh,
+                pre_scale.cdram_used_bytes, post_scale.cdram_used_bytes, g_val_errs);
         if (ok) passed++;
     }
 

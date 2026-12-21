@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float3 v_dir : TEXCOORD0,
+    uniform samplerCUBE u_cube : TEXUNIT0,
+    uniform float4 u_tint
+) : COLOR {
+    return texCUBE(u_cube, normalize(v_dir)) * u_tint;
+}

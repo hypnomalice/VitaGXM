@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: MIT */
+void main(
+    float3 a_pos,
+    uniform float4x4 u_vp_rot,
+    out float4 o_pos : POSITION,
+    out float3 o_dir : TEXCOORD0
+) {
+    float4 p = mul(float4(a_pos, 1.0f), u_vp_rot);
+    o_pos = float4(p.xy, p.w, p.w);
+    o_dir = a_pos;
+}

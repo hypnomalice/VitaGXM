@@ -1,8 +1,10 @@
-# VitaGXM 1.3 API Reference
+# VitaGXM 1.4 API Reference
 
-VitaGXM exposes three public headers under `include/vitagxm/`:
-- `<vitagxm/vitagxm.h>` (includes `vitagxm_types.h`) — Core 3D GPU lifecycle, targets, buffers, textures, shaders, pipelines, UBOs, dynamic state, and drawing.
+VitaGXM exposes five public headers under `include/vitagxm/`:
+- `<vitagxm/vitagxm.h>` (includes `vitagxm_types.h`) — Core 3D GPU lifecycle, internal resolution scaling, targets, buffers, textures, cubemaps, YUV video interop, shaders, pipelines, UBOs, dynamic state, and drawing.
 - `<vitagxm/vitagxm_2d.h>` — Pure-MIT immediate-mode 2D sprite, rectangle, and 5×7 ASCII debug font batcher.
+- `<vitagxm/vitagxm_debug.h>` — 1-line pure-MIT C11 performance & VRAM profiler HUD (`vgxm_debug_draw_hud()`).
+- `<vitagxm/vitagxm_starter.h>` — Embedded pre-baked pure-MIT 3D starter shader bank (`vgxm_starter_bank_open()`).
 - `<vitagxm/vitagxm_math.h>` — NEON-accelerated column-major 4×4 matrix (`[0, 1]` SceGxm Z range), vector, and frustum-culling helpers.
 
 ---
@@ -18,6 +20,9 @@ VgxmResult vgxm_begin_frame(void);
 VgxmResult vgxm_end_frame(void);
 void vgxm_wait_idle(void);
 void vgxm_set_vsync(bool enabled);
+VgxmResult vgxm_set_yuv_profile(uint32_t csc_index, SceGxmYuvProfile profile);
+VgxmResult vgxm_set_render_resolution(uint32_t width, uint32_t height);
+void vgxm_get_render_resolution(uint32_t *out_w, uint32_t *out_h);
 void vgxm_get_stats(VgxmStats *out_stats);
 VgxmResult vgxm_save_screenshot_bmp(const char *path);
 void vgxm_intro_desc_defaults(VgxmIntroDesc *desc);
@@ -44,11 +49,13 @@ const VgxmTexture *vgxm_target_depth_texture(const VgxmTarget *target);
 void vgxm_target_size(const VgxmTarget *target, uint32_t *out_w, uint32_t *out_h);
 VgxmColorFormat vgxm_target_color_format(const VgxmTarget *target);
 VgxmResult vgxm_begin_pass(VgxmTarget *target, const VgxmClear *clear);
+VgxmResult vgxm_begin_native_pass(bool blit_scaled);
 void vgxm_clear(const VgxmClear *clear);
 VgxmResult vgxm_end_pass(void);
 ```
 
-- Pass `target = NULL` to render to the native `960×544` triple-buffered CDRAM swapchain.
+- Pass `target = NULL` to render to the active main render resolution (`960×544` native by default, or `render_width × render_height` when internal resolution scaling is enabled).
+- **Internal Resolution Scaling:** Set `VgxmDesc.render_width` / `render_height` (or call `vgxm_set_render_resolution(720, 408)` outside a frame) to render 3D passes at sub-native resolution. `vgxm_end_frame()` automatically bilinearly upscales to `960×544`, or call `vgxm_begin_native_pass(true)` to blit the scaled scene and draw crisp `960×544` HUD/UI on top.
 - **Color Formats (`VgxmColorFormat`):** `VGXM_COLOR_RGBA8`, `VGXM_COLOR_RGB565`, `VGXM_COLOR_RGBA16F` (HDR — pair with `SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4`), `VGXM_COLOR_R16F`.
 - **Shadow Maps:** Set `desc.depth_only = true` and `desc.depth_sampleable = true` to allocate a linear `DF32M` depth-only target and sample it via `vgxm_target_depth_texture()`.
 - **Multi-Pass EFB Persistence:** Set `desc.preserve_depth = true` and `desc.scenes_per_frame = 8` when switching between an offscreen EFB and copy targets multiple times in one frame without losing depth.
@@ -83,10 +90,19 @@ VgxmResult vgxm_texture_set_palette(VgxmTexture *tex, const uint32_t *palette_rg
 VgxmResult vgxm_texture_generate_mipmaps(VgxmTexture *tex, const void *base_rgba8);
 void vgxm_texture_set_sampler(VgxmTexture *tex, VgxmFilter min_f, VgxmFilter mag_f,
                               VgxmWrap wrap_u, VgxmWrap wrap_v);
+void vgxm_texture_set_mip_filter(VgxmTexture *tex, VgxmMipFilter mip_filter, uint32_t lod_bias);
+uint32_t vgxm_texture_get_lod_bias(const VgxmTexture *tex);
+VgxmTexture *vgxm_texture_create_cube(const VgxmCubeTextureDesc *desc);
+VgxmResult vgxm_texture_update_cube_face(VgxmTexture *tex, VgxmCubeFace face, uint32_t mip,
+                                         const void *pixels, size_t bytes);
+VgxmTexture *vgxm_texture_wrap_external(const VgxmTextureDesc *desc, void *gpu_ptr);
+VgxmResult vgxm_texture_set_external_data(VgxmTexture *tex, void *gpu_ptr);
 void vgxm_texture_destroy(VgxmTexture *tex);
 ```
 
-- **Formats:** `RGBA8`, `RGB565`, `RGBA4444`, `RGBA5551`, `U8`, `L8A8`, `DXT1`, `DXT3`, `DXT5`, `PVRT2`, `PVRT4`, `P8_RGBA`, `RGBA16F`, `R16F`.
+- **Formats:** `RGBA8`, `RGB565`, `RGBA4444`, `RGBA5551`, `U8`, `L8A8`, `DXT1`, `DXT3`, `DXT5`, `PVRT2`, `PVRT4`, `P8_RGBA`, `RGBA16F`, `R16F`, plus hardware CSC YUV420 formats (`YUV420P2_BT601`, `YUV420P2_BT709`, `YVU420P2_BT601`, `YUV420P3_BT601`, `YUV420P3_BT709`).
+- **Zero-Copy Video (`SceAvPlayer`):** Wrap externally allocated GPU-mapped YUV frames with `vgxm_texture_wrap_external()` and repoint per-frame via `vgxm_texture_set_external_data()`.
+- **Cubemaps & LOD Bias:** `vgxm_texture_create_cube()` creates 6-face (`+X,-X,+Y,-Y,+Z,-Z`) swizzled cubemaps for `samplerCUBE`. `vgxm_texture_set_mip_filter()` controls hardware mip filtering and `lod_bias` (`0..63`, neutral `31`).
 - **Automatic Morton Swizzling:** Set `desc.swizzled = true` (with `pre_swizzled = false`) to automatically swizzle linear CPU pixels into PowerVR SGX543 Morton order during upload (`vgxm_texture_update`, `vgxm_texture_update_rect`, and `vgxm_texture_generate_mipmaps`). Standard linear `.dds` `DXT1`/`DXT3`/`DXT5` blocks are also automatically Morton-swizzled into 4×4 block order unless `desc.pre_swizzled = true` is set.
 
 ---
@@ -176,7 +192,22 @@ Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,02
 
 ---
 
-## 8. Companion Backends, Tools & Verification
+## 8. 1-Line Profiler HUD (`<vitagxm/vitagxm_debug.h>`) & Starter Shader Bank (`<vitagxm/vitagxm_starter.h>`)
+
+```c
+/* Pure-MIT C11 telemetry HUD (FPS, CPU ms, resolution, draws/verts, CDRAM/LPDDR bars) */
+void vgxm_debug_draw_hud(VgxmDebugCorner corner);
+
+/* Embedded 11-shader pre-baked MIT starter bank (unlit_tex, vcolor, lit_phong,
+ * skinned_lit_v, skybox_cube, post_fx) — zero disk I/O, zero libshacccg.suprx */
+VgxmBank *vgxm_starter_bank_open(void);
+```
+
+Both modules compile into separate translation units and dead-code strip to `0` bytes via `-Wl,--gc-sections` when unreferenced.
+
+---
+
+## 9. Companion Backends, Tools & Verification
 
 - **Dear ImGui Renderer Backend:** [backends/imgui_impl_vitagxm.h](../backends/imgui_impl_vitagxm.h) / [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp) — Pure-MIT Dear ImGui renderer with zero `vitaGL` dependency.
 - **On-Device Shader Baker:** [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VGXMB0002`) — Compiles `ux0:data/vgxm_baker/in/*.cg` to `ux0:data/vgxm_baker/out/*.gxp` on a dev Vita so shipping games stay pure-MIT.

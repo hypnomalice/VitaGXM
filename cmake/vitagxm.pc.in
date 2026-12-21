@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${exec_prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: VitaGXM
+Description: Clean-room MIT-licensed native SceGxm 3D graphics library for PlayStation Vita
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lVitaGXM -lSceGxm_stub -lSceDisplay_stub -lSceKernelDmacMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceLibKernel_stub -lm
+Cflags: -I${includedir}

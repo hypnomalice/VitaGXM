@@ -34,8 +34,12 @@ jobs:
           test -f "$VITASDK/arm-vita-eabi/lib/libVitaGXM.a"
           test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm.h"
           test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_2d.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_debug.h"
           test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_math.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_starter.h"
           test -f "$VITASDK/arm-vita-eabi/lib/cmake/VitaGXM/VitaGXMConfig.cmake"
+          test -f "$VITASDK/arm-vita-eabi/lib/pkgconfig/vitagxm.pc"
+          test -f "$VITASDK/arm-vita-eabi/share/VitaGXM/vitagxm_starter.gxb"
           test -f build/examples/01_textured_cube/VitaGXM_Cube.vpk
           test -f build/examples/02_feature_stress/VitaGXM_Stress.vpk
           test -f build/examples/03_shadow_mapping/VitaGXM_Shadow.vpk
@@ -57,11 +61,19 @@ jobs:
           cat > /tmp/consumer-src/main.c <<'EOF'
           #include <vitagxm/vitagxm.h>
           #include <vitagxm/vitagxm_2d.h>
+          #include <vitagxm/vitagxm_debug.h>
           #include <vitagxm/vitagxm_math.h>
+          #include <vitagxm/vitagxm_starter.h>
           int main(void) {
               VgxmDesc d;
               vgxm_desc_defaults(&d);
+              d.render_width = 720u;
+              d.render_height = 408u;
               VgxmMat4 m = vgxm_mat4_mul(vgxm_mat4_identity(), vgxm_mat4_translate(1.0f, 2.0f, 3.0f));
+              if (d.render_width == 999u) {
+                  vgxm_debug_draw_hud(VGXM_DEBUG_TOP_LEFT);
+                  (void)vgxm_starter_bank_open();
+              }
               return (int)m.m[12];
           }
           EOF
@@ -73,7 +85,7 @@ jobs:
           if(USE_SUBDIR)
               add_subdirectory("${VITAGXM_SRC}" vitagxm_sub)
           else()
-              find_package(VitaGXM 1.3 REQUIRED)
+              find_package(VitaGXM 1.4 REQUIRED)
           endif()
           vitagxm_pack_shaders(
               OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test.gxb"

@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float2 v_uv : TEXCOORD0,
+    uniform sampler2D u_tex : TEXUNIT0,
+    uniform float4 u_params /* x = exposure, y = inv_gamma, z = vignette, w = saturation */
+) : COLOR {
+    float4 src = tex2D(u_tex, v_uv);
+    float3 col = src.rgb * max(u_params.x, 0.001f);
+
+    /* Reinhard HDR tone mapping */
+    col = col / (1.0f + col);
+
+    /* Saturation */
+    float luma = dot(col, float3(0.2126f, 0.7152f, 0.0722f));
+    col = lerp(float3(luma, luma, luma), col, u_params.w);
+
+    /* Soft radial vignette */
+    float2 d = v_uv * 2.0f - 1.0f;
+    float vig = saturate(1.0f - dot(d, d) * u_params.z);
+    col *= vig;
+
+    /* Gamma encode */
+    col = pow(max(col, 0.0f), float3(u_params.y, u_params.y, u_params.y));
+    return float4(col, src.a);
+}

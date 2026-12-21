@@ -69,6 +69,9 @@ void vgxm_desc_defaults(VgxmDesc *desc) {
     desc->msaa                     = SCE_GXM_MULTISAMPLE_NONE;
     desc->vsync                    = true;
     desc->enable_runtime_cg        = false;
+    desc->render_width             = 0u;
+    desc->render_height            = 0u;
+    desc->present_nearest          = false;
 }
 
 VgxmResult vgxm_init(const VgxmDesc *user_desc) {
@@ -94,9 +97,15 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
         d.msaa = user_desc->msaa;
         d.vsync = user_desc->vsync;
         d.enable_runtime_cg = user_desc->enable_runtime_cg;
+        d.render_width = user_desc->render_width;
+        d.render_height = user_desc->render_height;
+        d.present_nearest = user_desc->present_nearest;
     }
     g_vgxm.desc = d;
     g_vgxm.vsync = d.vsync;
+    g_vgxm.render_w = VGXM_DISPLAY_WIDTH;
+    g_vgxm.render_h = VGXM_DISPLAY_HEIGHT;
+    g_vgxm.present_nearest = d.present_nearest;
 
     SceGxmInitializeParams init_params;
     memset(&init_params, 0, sizeof(init_params));
@@ -275,6 +284,20 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
     /* Always initialize built-in pure-MIT fullscreen clear shaders */
     vgxm_clear_init_builtin();
 
+    /* Default hardware YUV CSC matrices: CSC0 = BT.601 SD, CSC1 = BT.709 HD */
+    sceGxmSetYuvProfile(g_vgxm.ctx, 0u, SCE_GXM_YUV_PROFILE_BT601_STANDARD);
+    sceGxmSetYuvProfile(g_vgxm.ctx, 1u, SCE_GXM_YUV_PROFILE_BT709_STANDARD);
+
+    /* Optional internal resolution scaling */
+    if (d.render_width > 0u && d.render_height > 0u &&
+        (d.render_width != VGXM_DISPLAY_WIDTH || d.render_height != VGXM_DISPLAY_HEIGHT)) {
+        VgxmResult sres = vgxm_set_render_resolution(d.render_width, d.render_height);
+        if (sres != VGXM_OK) {
+            vgxm_shutdown();
+            return sres;
+        }
+    }
+
 #ifdef VITAGXM_HAS_RUNTIME_CG
     if (d.enable_runtime_cg) {
         if (shark_init(NULL) >= 0) {
@@ -292,6 +315,7 @@ void vgxm_shutdown(void) {
         sceGxmDisplayQueueFinish();
     }
 
+    vgxm_scaled_shutdown();
     vgxm_clear_shutdown();
     vgxm_defer_flush_all();
 
@@ -358,6 +382,7 @@ VgxmResult vgxm_begin_frame(void) {
 
     g_vgxm.in_frame = true;
     g_vgxm.display_pass_rendered = false;
+    g_vgxm.scaled_pass_rendered = false;
     g_vgxm.display_scenes_this_frame = 0u;
     g_vgxm.frame_start_us = sceKernelGetProcessTimeWide();
     g_vgxm.transient_slot = (uint32_t)(g_vgxm.stats.frame_index % VGXM_FB_COUNT);
@@ -381,6 +406,13 @@ VgxmResult vgxm_end_frame(void) {
     if (!g_vgxm.initialized || !g_vgxm.in_frame) return VGXM_ERR_NOT_INIT;
     if (g_vgxm.in_pass) {
         vgxm_end_pass();
+    }
+
+    /* Auto-resolve scaled internal target to native 960x544 swapchain if not manually presented */
+    if (g_vgxm.scaled_target && g_vgxm.scaled_pass_rendered && !g_vgxm.display_pass_rendered) {
+        if (vgxm_begin_native_pass(true) == VGXM_OK) {
+            vgxm_end_pass();
+        }
     }
 
     int rc = 0;
@@ -426,6 +458,26 @@ void vgxm_wait_idle(void) {
 
 void vgxm_set_vsync(bool enabled) {
     g_vgxm.vsync = enabled;
+}
+
+VgxmResult vgxm_set_yuv_profile(uint32_t csc_index, SceGxmYuvProfile profile) {
+    if (!g_vgxm.initialized || !g_vgxm.ctx) return VGXM_ERR_NOT_INIT;
+    if (csc_index > 1u) {
+        vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_set_yuv_profile", "csc_index must be 0 or 1");
+        return VGXM_ERR_INVALID_ARG;
+    }
+    if (sceGxmSetYuvProfile(g_vgxm.ctx, csc_index, profile) < 0) {
+        vgxm_report_error(VGXM_ERR_GXM, "vgxm_set_yuv_profile", "sceGxmSetYuvProfile failed");
+        return VGXM_ERR_GXM;
+    }
+    return VGXM_OK;
+}
+
+void vgxm_get_render_resolution(uint32_t *out_w, uint32_t *out_h) {
+    uint32_t w = g_vgxm.initialized ? g_vgxm.render_w : VGXM_DISPLAY_WIDTH;
+    uint32_t h = g_vgxm.initialized ? g_vgxm.render_h : VGXM_DISPLAY_HEIGHT;
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
 }
 
 void vgxm_get_stats(VgxmStats *out_stats) {

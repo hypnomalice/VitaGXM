@@ -15,9 +15,8 @@ Before adopting VitaGXM, make sure it matches what you are building:
 
 2. **How Shaders Work (Two Modes):**
    - **Recommended — Pure-MIT Precompiled Mode (`VITAGXM_ENABLE_RUNTIME_CG=OFF`, default):**
-     - No open-source desktop `.cg -> .gxp` compiler exists for PowerVR SGX543 USSE bytecode yet.
-     - During development, you write standard Vita Cg shaders (`*_v.cg` / `*_f.cg`) and **bake them once on your dev Vita** using [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VitaGXM_ShaderBaker.vpk`), or compile them with Sony's offline compiler if you have access to it.
-     - You then commit the tiny `.gxp` binaries (typically 400–800 bytes each) and pack them into `shaders.gxb` in CMake.
+     - **Fastest start (zero Vita baking needed):** Include `<vitagxm/vitagxm_starter.h>` and call `vgxm_starter_bank_open()` to immediately load 11 hardware-baked MIT 3D shaders (`unlit_tex`, `vcolor`, `lit_phong`, 32-bone `skinned_lit`, `skybox_cube`, and HDR/vignette `post_fx`) straight from memory — works on PC and Vita3K on day one.
+     - **Custom shaders:** Write standard Vita Cg shaders (`*_v.cg` / `*_f.cg`), **bake them once on your dev Vita** using [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VitaGXM_ShaderBaker.vpk`), commit the tiny `.gxp` binaries (400–800 bytes each), and pack them into `shaders.gxb` in CMake.
      - **Result for end users:** 100% MIT binary, instant startup, zero shader stutter, and **no `libshacccg.suprx` required**.
    - **Optional — Runtime Cg Mode (`VITAGXM_ENABLE_RUNTIME_CG=ON`):**
      - For ports that synthesize hundreds of dynamic shader permutations at runtime (e.g., GameCube GX/TEV).
@@ -45,7 +44,7 @@ include(FetchContent)
 FetchContent_Declare(
     VitaGXM
     GIT_REPOSITORY https://github.com/hypnomalice/VitaGXM.git
-    GIT_TAG        v1.3.0
+    GIT_TAG        v1.4.0
 )
 # Optional during development: catch misuse loudly via vgxm_set_error_callback()
 set(VITAGXM_VALIDATION ON CACHE BOOL "" FORCE)

@@ -66,7 +66,12 @@ typedef enum {
     VGXM_TEX_PVRT2,
     VGXM_TEX_PVRT4,
     VGXM_TEX_RGBA16F,
-    VGXM_TEX_R16F
+    VGXM_TEX_R16F,
+    VGXM_TEX_YUV420P2_BT601, /* NV12 BT.601 hardware CSC (SceAvPlayer SD) */
+    VGXM_TEX_YUV420P2_BT709, /* NV12 BT.709 hardware CSC (SceAvPlayer HD) */
+    VGXM_TEX_YVU420P2_BT601, /* NV21 BT.601 hardware CSC */
+    VGXM_TEX_YUV420P3_BT601, /* I420 3-plane BT.601 hardware CSC (ffmpeg SD) */
+    VGXM_TEX_YUV420P3_BT709  /* I420 3-plane BT.709 hardware CSC (ffmpeg HD) */
 } VgxmTextureFormat;
 
 /** Color surface format for offscreen VgxmTarget render targets. */
@@ -81,6 +86,20 @@ typedef enum {
     VGXM_FILTER_NEAREST = 0,
     VGXM_FILTER_LINEAR = 1
 } VgxmFilter;
+
+typedef enum {
+    VGXM_MIP_FILTER_NONE   = 0,
+    VGXM_MIP_FILTER_LINEAR = 1
+} VgxmMipFilter;
+
+typedef enum {
+    VGXM_CUBE_FACE_POS_X = 0,
+    VGXM_CUBE_FACE_NEG_X = 1,
+    VGXM_CUBE_FACE_POS_Y = 2,
+    VGXM_CUBE_FACE_NEG_Y = 3,
+    VGXM_CUBE_FACE_POS_Z = 4,
+    VGXM_CUBE_FACE_NEG_Z = 5
+} VgxmCubeFace;
 
 typedef enum {
     VGXM_WRAP_CLAMP = 0,
@@ -207,6 +226,9 @@ typedef struct {
     SceGxmMultisampleMode msaa;        /* Default: SCE_GXM_MULTISAMPLE_NONE */
     bool     vsync;                    /* Default: true */
     bool     enable_runtime_cg;        /* Default: false (requires VITAGXM_HAS_RUNTIME_CG) */
+    uint32_t render_width;             /* Internal render width (0 = native 960; e.g. 720 or 640) */
+    uint32_t render_height;            /* Internal render height (0 = native 544; e.g. 408 or 368) */
+    bool     present_nearest;          /* False = smooth bilinear upscale (default), true = crisp nearest */
 } VgxmDesc;
 
 typedef struct {
@@ -246,6 +268,17 @@ typedef struct {
     const uint32_t   *palette_rgba;    /* 256 RGBA8 entries for VGXM_TEX_P8_RGBA */
     bool              pre_swizzled;    /* If false & swizzled==true, CPU Morton-swizzles on upload */
 } VgxmTextureDesc;
+
+typedef struct {
+    uint32_t          size;            /* Power-of-two face width & height (e.g. 64, 128, 256, 512) */
+    uint32_t          mip_levels;      /* 0 or 1 = single level */
+    VgxmTextureFormat format;          /* Uncompressed or DXT1/3/5 */
+    VgxmMemDomain     domain;          /* Default: VGXM_MEM_CDRAM */
+    VgxmFilter        min_filter;      /* Default: VGXM_FILTER_LINEAR */
+    VgxmFilter        mag_filter;      /* Default: VGXM_FILTER_LINEAR */
+    const void       *face_data[6];    /* Optional level-0 pixels for +X,-X,+Y,-Y,+Z,-Z */
+    bool              pre_swizzled;    /* If false, CPU Morton-swizzles each linear face on upload */
+} VgxmCubeTextureDesc;
 
 typedef struct {
     const char             *semantic;        /* Vertex shader input parameter name */

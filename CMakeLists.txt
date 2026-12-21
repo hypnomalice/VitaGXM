@@ -5,11 +5,13 @@ if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
-project(VitaGXM VERSION 1.3.0 LANGUAGES C)
+project(VitaGXM VERSION 1.4.0 LANGUAGES C)
 
 if(NOT VITA)
     message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
 endif()
+
+string(COMPARE EQUAL "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}" VITAGXM_IS_TOP_LEVEL)
 
 option(VITAGXM_ENABLE_RUNTIME_CG "Enable optional runtime Cg compilation via vitaShaRK / SceShaccCg" OFF)
 option(VITAGXM_BUILD_EXAMPLES "Build VitaGXM PS Vita example VPKs" OFF)
@@ -25,7 +27,9 @@ add_library(VitaGXM STATIC
     src/vgxm_shader.c
     src/vgxm_pipeline.c
     src/vgxm_2d.c
+    src/vgxm_debug.c
     src/vgxm_intro.c
+    src/vgxm_starter.c
 )
 add_library(VitaGXM::VitaGXM ALIAS VitaGXM)
 
@@ -118,8 +122,21 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/VitaGXMConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VitaGXM
 )
+configure_file(
+    cmake/vitagxm.pc.in
+    "${CMAKE_CURRENT_BINARY_DIR}/vitagxm.pc"
+    @ONLY
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/vitagxm.pc"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+)
+install(FILES
+    shaders/starter/vitagxm_starter.gxb
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/VitaGXM
+)
 
-if(VITAGXM_BUILD_EXAMPLES)
+if(VITAGXM_BUILD_EXAMPLES AND VITAGXM_IS_TOP_LEVEL)
     add_subdirectory(examples/01_textured_cube)
     add_subdirectory(examples/02_feature_stress)
     add_subdirectory(examples/03_shadow_mapping)
