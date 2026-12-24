@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+void main(
+    float3 a_pos,
+    uniform float4x4 u_mvp,
+    out float4 o_pos : POSITION
+) {
+    o_pos = mul(float4(a_pos, 1.0f), u_mvp);
+}

@@ -302,5 +302,26 @@ void        vgxm_scaled_shutdown(void);
 
 SceGxmTextureAddrMode vgxm_to_gxm_wrap(VgxmWrap w);
 SceGxmTextureFilter   vgxm_to_gxm_filter(VgxmFilter f);
+uint32_t              vgxm_tex_bpp(VgxmTextureFormat fmt);
+size_t                vgxm_tex_mip_offset(const VgxmTexture *tex, uint32_t mip, uint32_t *out_w, uint32_t *out_h, uint32_t *out_stride);
+bool                  vgxm_is_pow2(uint32_t v);
+
+/* Shared SceGxm state-shadowing helpers (used by main context & deferred contexts) */
+void vgxm_ctx_bind_pipeline(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline **bound_pipe, const VgxmPipeline *pipe, uint32_t *skips);
+void vgxm_ctx_set_cull(SceGxmContext *ctx, VgxmPassShadow *sh, VgxmCullMode cull, uint32_t *skips);
+void vgxm_ctx_set_depth_state(SceGxmContext *ctx, VgxmPassShadow *sh, bool depth_test, bool depth_write, VgxmDepthFunc func, uint32_t *skips);
+void vgxm_ctx_set_depth_bias(SceGxmContext *ctx, VgxmPassShadow *sh, int32_t factor, int32_t units, uint32_t *skips);
+void vgxm_ctx_set_stencil_state(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmStencilDesc *stencil, uint32_t *skips);
+void vgxm_ctx_set_stencil_ref(SceGxmContext *ctx, VgxmPassShadow *sh, uint8_t front_ref, uint8_t back_ref, uint32_t *skips);
+void vgxm_ctx_set_polygon_mode(SceGxmContext *ctx, VgxmPassShadow *sh, VgxmPolygonMode mode, uint32_t *skips);
+void vgxm_ctx_set_line_width(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t width, uint32_t *skips);
+void vgxm_ctx_set_viewport(SceGxmContext *ctx, VgxmPassShadow *sh, float x, float y, float w, float h, float zmin, float zmax, uint32_t *skips);
+void vgxm_ctx_set_scissor(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t *skips);
+void vgxm_ctx_bind_vertex_stream(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t stream_index, const void *ptr, uint32_t *skips);
+void vgxm_ctx_bind_texture(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t unit, const VgxmTexture *tex, uint32_t *skips);
+void vgxm_ctx_bind_vertex_texture(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t unit, const VgxmTexture *tex, uint32_t *skips);
+void vgxm_ctx_bind_vertex_ubo(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t buffer_index, const void *gpu_ptr, uint32_t *skips);
+void vgxm_ctx_bind_fragment_ubo(SceGxmContext *ctx, VgxmPassShadow *sh, uint32_t buffer_index, const void *gpu_ptr, uint32_t *skips);
+SceGxmPrimitiveType vgxm_to_gxm_prim(VgxmPrimitive p);
 
 #endif /* VGXM_INTERNAL_H */

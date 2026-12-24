@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+/* Hardware CSC YUV420 (NV12 / NV21 / I420) quad shader for SceAvPlayer & ffmpeg video playback. */
+float4 main(
+    float2 v_uv : TEXCOORD0,
+    uniform sampler2D u_tex : TEXUNIT0,
+    uniform float4 u_tint,
+    uniform float4 u_video_params /* x = contrast (1.0), y = brightness (0.0), z = 0, w = 0 */
+) : COLOR {
+    float3 rgb = tex2D(u_tex, v_uv).rgb;
+    rgb = (rgb - 0.5f) * u_video_params.x + 0.5f + u_video_params.y;
+    return float4(saturate(rgb) * u_tint.rgb, u_tint.a);
+}

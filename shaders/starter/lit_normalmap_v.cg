@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: MIT */
+void main(
+    float3 a_pos,
+    float3 a_nrm,
+    float4 a_tan, /* xyz = tangent, w = bitangent sign (+1/-1) */
+    float2 a_uv,
+    uniform float4x4 u_mvp,
+    uniform float4x4 u_model,
+    out float4 o_pos  : POSITION,
+    out float3 o_wpos : TEXCOORD0,
+    out float3 o_wnrm : TEXCOORD1,
+    out float4 o_wtan : TEXCOORD2,
+    out float2 o_uv   : TEXCOORD3
+) {
+    o_pos  = mul(float4(a_pos, 1.0f), u_mvp);
+    o_wpos = mul(float4(a_pos, 1.0f), u_model).xyz;
+    o_wnrm = mul(float4(a_nrm, 0.0f), u_model).xyz;
+    o_wtan = float4(mul(float4(a_tan.xyz, 0.0f), u_model).xyz, a_tan.w);
+    o_uv   = a_uv;
+}

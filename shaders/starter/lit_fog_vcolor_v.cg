@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: MIT */
+void main(
+    float3 a_pos,
+    float3 a_nrm,
+    float2 a_uv,
+    float4 a_col,
+    uniform float4x4 u_mvp,
+    uniform float4x4 u_model,
+    uniform float4   u_eye_pos,
+    uniform float4   u_fog_params, /* x = fog_start, y = 1/(fog_end - fog_start), z = min_factor, w = max_factor */
+    out float4 o_pos  : POSITION,
+    out float3 o_wnrm : TEXCOORD0,
+    out float2 o_uv   : TEXCOORD1,
+    out float4 o_col  : TEXCOORD2,
+    out float  o_fog  : TEXCOORD3
+) {
+    float4 wpos = mul(float4(a_pos, 1.0f), u_model);
+    o_pos  = mul(float4(a_pos, 1.0f), u_mvp);
+    o_wnrm = mul(float4(a_nrm, 0.0f), u_model).xyz;
+    o_uv   = a_uv;
+    o_col  = a_col;
+    float dist = length(wpos.xyz - u_eye_pos.xyz);
+    o_fog = saturate((dist - u_fog_params.x) * u_fog_params.y);
+}

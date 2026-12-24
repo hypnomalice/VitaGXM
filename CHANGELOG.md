@@ -2,6 +2,26 @@
 
 All notable changes to **VitaGXM** are documented in this file.
 
+## [1.5.0] - 2026-12-24 ("Native PowerVR Complete")
+
+### Added
+- **Multi-Threaded Deferred Command Lists (`SceGxmDeferredContext`):** `vgxm_deferred_create()`, `vgxm_deferred_begin()` / `vgxm_deferred_end()`, lock-free per-worker `vgxm_dctx_alloc_transient()`, full `vgxm_dctx_*` recording API, and `vgxm_execute_command_list()` for recording GPU draw batches on ARM Cores 1 & 2 in parallel.
+- **Hardware 2D Blitter (`SceGxmTransfer`):** `vgxm_transfer_fill()`, `vgxm_transfer_copy()`, `vgxm_transfer_copy_colorkey()`, hardware 2×2 box `vgxm_transfer_downscale()`, `vgxm_transfer_generate_mipmaps()`, and `vgxm_transfer_finish()` — runs on SGX543's 2D transfer engine without consuming any 3D render-target scene slots.
+- **4-Bit 16-Color Paletted Textures (`VGXM_TEX_P4_RGBA`):** Linear and SGX543 Morton-swizzled 4-bit CLUT textures with live `vgxm_texture_set_palette()` swaps (ideal for PS2, GameCube, and PSP ports).
+- **Hardware sRGB / Gamma Decode & Encode:** `VgxmTextureDesc.srgb`, `VgxmCubeTextureDesc.srgb`, `vgxm_texture_set_srgb()`, and `VgxmTargetDesc.srgb` (hardware PBE linear→sRGB encoding with `HALF4` output).
+- **Hardware Visibility / Occlusion Queries:** `vgxm_query_pool_create()`, `vgxm_query_pool_bind()`, `vgxm_query_pool_reset()`, `vgxm_query_begin()` / `vgxm_query_end()` (`VGXM_QUERY_OP_INCREMENT` & `VGXM_QUERY_OP_SET`), and 4-core summed `vgxm_query_get_result()`.
+- **Programmable Blend Preset (`VGXM_BLEND_PROGRAMMABLE`):** Passes `blendInfo = NULL` to `sceGxmShaderPatcherCreateFragmentProgram` for zero-blend-overhead / native-color pipelines.
+- **1-Command LAN Remote Shader Baker:** Added live TCP port `9099` daemon mode to `tools/vgxm_shader_baker/`, paired with zero-dependency PC CLI `tools/bake_remote.py` (with `--ping`, `--pack`, `--c-header`, `.sha256` caching, and `psp2cgc` auto-detection) and `vitagxm_compile_shaders()` in `cmake/VitaGXMShaders.cmake`.
+- **Offline Pre-Swizzler & `.vgxt` Loader:** `tools/vgxm_texconv.py` converts images into pre-swizzled, mipmapped, palette-quantized `.vgxt` files loaded directly into CDRAM via `<vitagxm/vitagxm_texfile.h>`.
+- **Expanded 22-Shader Pure-MIT Starter Bank (`12.6 KiB`):** Hardware-baked over LAN on retail PS Vita — adds `unlit_alphatest_f`, `lit_fog_vcolor_v/f` (PS2/GC workhorse), `depth_only_v/f`, `lit_shadow_v/f` (4-tap PCF), `lit_normalmap_v/f`, `yuv_video_f`, and `blend_composite_f`.
+- **Upgraded 2D Batcher & Optional TrueType Helper:** `vgxm_2d_sprite_ex()` (rotated/pivoted sprites), `vgxm_2d_nineslice()`, `vgxm_2d_line()`, `vgxm_2d_rect_outline()`, `vgxm_2d_triangle()`, `vgxm_2d_circle()`, `vgxm_2d_circle_outline()`, `vgxm_2d_measure_text()`, plus opt-in `<vitagxm/vitagxm_ttf.h>` (`stb_truetype` atlas wrapper).
+- **Header-Only C++17 RAII Wrapper (`<vitagxm/vitagxm.hpp>`):** Move-only zero-overhead RAII handles (`vgxm::Context`, `Texture`, `Target`, `Buffer`, `Pipeline`, `QueryPool`, `DeferredContext`, `FrameScope`, `PassScope`, `Batch2DScope`).
+- **New Pure-MIT Opt-In Backends & Example 05:** Pure-C Nuklear GUI backend (`backends/nuklear_vitagxm.h`), SDL2-style batched 2D hardware renderer (`backends/sdl_render_vitagxm.{h,c}`), and `examples/05_video_yuv` (`VGXM00005`).
+- **Ecosystem & Verification:** VitaSDK `vdpm` recipe (`packaging/vdpm/VITABUILD`), console porting blueprint (`docs/PORTING_CONSOLES.md`), expanded **24/24 PASS** retail PS Vita hardware self-test suite, and verified **Vita3K** compatibility across examples.
+
+### Fixed
+- Removed hardcoded `-mfloat-abi=hard` from `CMakeLists.txt` so VitaGXM automatically matches whatever float ABI the active VitaSDK toolchain uses (`hard` or `softfp`).
+
 ## [1.4.0] - 2026-12-21 ("Batteries Included")
 
 ### Added

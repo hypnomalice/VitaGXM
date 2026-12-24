@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float3 v_wnrm : TEXCOORD0,
+    float2 v_uv   : TEXCOORD1,
+    float4 v_col  : TEXCOORD2,
+    float  v_fog  : TEXCOORD3,
+    uniform sampler2D u_tex : TEXUNIT0,
+    uniform float4 u_light_dir,  /* xyz = unit direction toward light */
+    uniform float4 u_light_col,  /* rgb = directional light color */
+    uniform float4 u_ambient,    /* rgb = ambient tint */
+    uniform float4 u_fog_color,  /* rgb = fog color, a = alpha_cutout threshold */
+    uniform float4 u_tint        /* rgba = material tint */
+) : COLOR {
+    float4 albedo = tex2D(u_tex, v_uv) * v_col * u_tint;
+    if (albedo.a < u_fog_color.a) {
+        discard;
+    }
+    float3 N = normalize(v_wnrm);
+    float ndl = max(dot(N, normalize(u_light_dir.xyz)), 0.0f);
+    float3 lit = albedo.rgb * (u_ambient.rgb + u_light_col.rgb * ndl);
+    float3 final_rgb = lerp(lit, u_fog_color.rgb, saturate(v_fog));
+    return float4(final_rgb, albedo.a);
+}

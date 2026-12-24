@@ -17,10 +17,10 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.." "${CMAKE_CURRENT_BINARY_DIR
 add_executable(vgxm_shader_baker main.c)
 set_target_properties(vgxm_shader_baker PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_compile_options(vgxm_shader_baker PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(vgxm_shader_baker PRIVATE VitaGXM::VitaGXM SceCtrl_stub)
+target_link_libraries(vgxm_shader_baker PRIVATE VitaGXM::VitaGXM SceCtrl_stub SceNet_stub SceNetCtl_stub)
 
 vita_create_self(vgxm_shader_baker.self vgxm_shader_baker UNSAFE)
 vita_create_vpk(VitaGXM_ShaderBaker.vpk VGXMB0002 vgxm_shader_baker.self
-    VERSION 01.00
+    VERSION 01.50
     NAME "VitaGXM Shader Baker"
 )

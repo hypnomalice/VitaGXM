@@ -13,9 +13,12 @@
 #include <vitagxm/vitagxm_debug.h>
 #include <vitagxm/vitagxm_math.h>
 #include <vitagxm/vitagxm_starter.h>
+#include <vitagxm/vitagxm_texfile.h>
+#include "sdl_render_vitagxm.h"
 
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +35,10 @@ static const char kQuadV[] =
 static const char kQuadF[] =
     "float4 main(float2 v_uv : TEXCOORD0, uniform sampler2D u_tex : TEXUNIT0) : COLOR {\n"
     "    return tex2D(u_tex, v_uv);\n"
+    "}\n";
+static const char kQuadHalfF[] =
+    "half4 main(float2 v_uv : TEXCOORD0, uniform sampler2D u_tex : TEXUNIT0) : COLOR {\n"
+    "    return half4(tex2D(u_tex, v_uv));\n"
     "}\n";
 static const char kLodF[] =
     "float4 main(float2 v_uv : TEXCOORD0, uniform sampler2D u_tex : TEXUNIT0, uniform float u_lod) : COLOR {\n"
@@ -98,6 +105,39 @@ static bool approx_ch(uint32_t px, int shift, int expected, int tol) {
 static bool approx_rgba(uint32_t px, int r, int g, int b, int a, int tol) {
     return approx_ch(px, 0, r, tol) && approx_ch(px, 8, g, tol) &&
            approx_ch(px, 16, b, tol) && approx_ch(px, 24, a, tol);
+}
+
+typedef struct {
+    VgxmDeferredContext *dctx;
+    VgxmPipeline        *pipe;
+    VgxmTexture         *tex;
+    VgxmCommandList      list;
+    VgxmResult           rc;
+} DeferredWorkerArgs;
+
+static int deferred_worker_fn(SceSize args, void *argp) {
+    (void)args;
+    DeferredWorkerArgs *w = *(DeferredWorkerArgs **)argp;
+    w->rc = vgxm_deferred_begin(w->dctx);
+    if (w->rc == VGXM_OK) {
+        QVert *v = (QVert *)vgxm_dctx_alloc_transient(w->dctx, 4u * sizeof(QVert), 16u);
+        uint16_t *idx = (uint16_t *)vgxm_dctx_alloc_transient(w->dctx, 6u * sizeof(uint16_t), 16u);
+        if (v && idx) {
+            v[0] = (QVert){ -1.0f,  1.0f, 0.0f, 0.0f };
+            v[1] = (QVert){  1.0f,  1.0f, 1.0f, 0.0f };
+            v[2] = (QVert){  1.0f, -1.0f, 1.0f, 1.0f };
+            v[3] = (QVert){ -1.0f, -1.0f, 0.0f, 1.0f };
+            idx[0] = 0; idx[1] = 1; idx[2] = 2; idx[3] = 0; idx[4] = 2; idx[5] = 3;
+            vgxm_dctx_bind_pipeline(w->dctx, w->pipe);
+            vgxm_dctx_set_viewport(w->dctx, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f);
+            vgxm_dctx_set_scissor(w->dctx, 0u, 0u, 64u, 64u);
+            vgxm_dctx_bind_vertex_stream(w->dctx, 0u, v);
+            vgxm_dctx_bind_texture(w->dctx, 0u, w->tex);
+            vgxm_dctx_draw_indexed(w->dctx, VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, idx, 6u);
+        }
+        w->rc = vgxm_deferred_end(w->dctx, &w->list);
+    }
+    return 0;
 }
 
 static void draw_full_quad(VgxmPipeline *pipe, const VgxmTexture *tex) {
@@ -1065,6 +1105,430 @@ int main(void) {
         fprintf(g_log, "TEST17_RES_SCALE_AND_HUD=%s scaled=%ux%u restored=%ux%u cdram=%u->%u val_err=%u\n",
                 ok ? "PASS" : "FAIL", rw, rh, nw, nh,
                 pre_scale.cdram_used_bytes, post_scale.cdram_used_bytes, g_val_errs);
+        if (ok) passed++;
+    }
+
+    /* --- TEST 18: P4_RGBA 4-Bit 16-Color Paletted Texture (Linear + Swizzled + Palette Swap) --- */
+    {
+        total++;
+        uint32_t palA[16], palB[16];
+        for (int i = 0; i < 16; ++i) {
+            palA[i] = vgxm_rgba8(10, 10, 10, 255);
+            palB[i] = vgxm_rgba8(10, 10, 10, 255);
+        }
+        palA[3] = vgxm_rgba8(30, 220, 90, 255);
+        palA[9] = vgxm_rgba8(240, 80, 20, 255);
+        palB[3] = vgxm_rgba8(40, 110, 250, 255);
+        palB[9] = vgxm_rgba8(250, 220, 30, 255);
+
+        /* 16x16 P4 texture: left half = index 3, right half = index 9 (2 nibbles/byte) */
+        uint8_t p4_pix[16 * 8];
+        for (int y = 0; y < 16; ++y) {
+            for (int xb = 0; xb < 8; ++xb) {
+                p4_pix[y * 8 + xb] = (xb < 4) ? 0x33u : 0x99u;
+            }
+        }
+
+        VgxmTextureDesc td;
+        memset(&td, 0, sizeof(td));
+        td.width = 16u; td.height = 16u; td.mip_levels = 1u;
+        td.format = VGXM_TEX_P4_RGBA; td.domain = VGXM_MEM_CDRAM;
+        td.swizzled = false;
+        td.min_filter = VGXM_FILTER_NEAREST; td.mag_filter = VGXM_FILTER_NEAREST;
+        td.initial_data = p4_pix; td.palette_rgba = palA;
+        VgxmTexture *p4_lin = vgxm_texture_create(&td);
+
+        td.swizzled = true;
+        VgxmTexture *p4_swz = vgxm_texture_create(&td);
+
+        uint32_t l_px = 0u, r_px = 0u, swz_px = 0u, swap_px = 0u;
+        if (p4_lin && p4_swz) {
+            vgxm_begin_frame();
+            vgxm_begin_pass(out_fbo, &black);
+            draw_full_quad(quad_pipe, p4_lin);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            l_px = read_fbo_px(out_fbo, 16, 32);
+            r_px = read_fbo_px(out_fbo, 48, 32);
+
+            vgxm_begin_pass(out_fbo, &black);
+            draw_full_quad(quad_pipe, p4_swz);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            swz_px = read_fbo_px(out_fbo, 16, 32);
+
+            vgxm_texture_set_palette(p4_swz, palB);
+            vgxm_begin_pass(out_fbo, &black);
+            draw_full_quad(quad_pipe, p4_swz);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            swap_px = read_fbo_px(out_fbo, 48, 32);
+            vgxm_end_frame();
+        }
+
+        bool ok = p4_lin && p4_swz &&
+                  approx_rgba(l_px,    30, 220,  90, 255, 2) &&
+                  approx_rgba(r_px,   240,  80,  20, 255, 2) &&
+                  approx_rgba(swz_px,  30, 220,  90, 255, 2) &&
+                  approx_rgba(swap_px,250, 220,  30, 255, 2);
+        fprintf(g_log, "TEST18_P4_PALETTED=%s linL=0x%08X linR=0x%08X swzL=0x%08X swapR=0x%08X\n",
+                ok ? "PASS" : "FAIL", l_px, r_px, swz_px, swap_px);
+        if (ok) passed++;
+        vgxm_texture_destroy(p4_swz);
+        vgxm_texture_destroy(p4_lin);
+    }
+
+    /* --- TEST 19: Hardware sRGB Texture Decode + sRGB Render Target Encode --- */
+    {
+        total++;
+        /* 188/255 in sRGB ~= 0.50 linear (~128/255) */
+        uint32_t srgb_pix[16];
+        for (int i = 0; i < 16; ++i) srgb_pix[i] = vgxm_rgba8(188, 188, 188, 255);
+
+        VgxmTextureDesc td;
+        memset(&td, 0, sizeof(td));
+        td.width = 4u; td.height = 4u; td.mip_levels = 1u;
+        td.format = VGXM_TEX_RGBA8; td.domain = VGXM_MEM_CDRAM;
+        td.swizzled = false; td.srgb = true;
+        td.min_filter = VGXM_FILTER_NEAREST; td.mag_filter = VGXM_FILTER_NEAREST;
+        td.initial_data = srgb_pix;
+        VgxmTexture *srgb_tex = vgxm_texture_create(&td);
+
+        VgxmTargetDesc std;
+        vgxm_target_desc_defaults(&std, 64u, 64u);
+        std.with_depth = false;
+        std.srgb = true;
+        VgxmTarget *srgb_fbo = vgxm_target_create(&std);
+
+        VgxmShader *fs_half = vgxm_shader_from_cg(kQuadHalfF, 0, VGXM_STAGE_FRAGMENT, NULL);
+        VgxmPipelineDesc hpd;
+        vgxm_pipeline_desc_defaults(&hpd);
+        hpd.vertex_shader = vs_quad; hpd.fragment_shader = fs_half;
+        hpd.attrib_count = 2u;
+        hpd.attribs[0] = (VgxmVertexAttrib){ "a_pos", 0, 0,                  SCE_GXM_ATTRIBUTE_FORMAT_F32, 2 };
+        hpd.attribs[1] = (VgxmVertexAttrib){ "a_uv",  0, 2u * sizeof(float), SCE_GXM_ATTRIBUTE_FORMAT_F32, 2 };
+        hpd.stream_count = 1u;
+        hpd.streams[0] = (VgxmVertexStream){ sizeof(QVert), SCE_GXM_INDEX_SOURCE_INDEX_16BIT };
+        hpd.depth_test = false; hpd.depth_write = false;
+        hpd.output_format = SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4;
+        VgxmPipeline *half_pipe = fs_half ? vgxm_pipeline_create(&hpd) : NULL;
+
+        uint32_t dec_px = 0u, enc_px = 0u;
+        if (srgb_tex && srgb_fbo && half_pipe) {
+            vgxm_begin_frame();
+            /* Sample sRGB(188) into linear out_fbo -> expect ~128 */
+            vgxm_begin_pass(out_fbo, &black);
+            draw_full_quad(quad_pipe, srgb_tex);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            dec_px = read_fbo_px(out_fbo, 32, 32);
+
+            /* Sample linear out_fbo (~128) via HALF4 into sRGB target -> expect hardware PBE encode ~188 */
+            vgxm_begin_pass(srgb_fbo, &black);
+            draw_full_quad(half_pipe, vgxm_target_texture(out_fbo));
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            enc_px = read_fbo_px(srgb_fbo, 32, 32);
+            vgxm_end_frame();
+        }
+
+        bool ok = srgb_tex && srgb_fbo && half_pipe &&
+                  approx_rgba(dec_px, 128, 128, 128, 255, 8) &&
+                  approx_rgba(enc_px, 188, 188, 188, 255, 12);
+        fprintf(g_log, "TEST19_HW_SRGB=%s decoded=0x%08X encoded=0x%08X\n",
+                ok ? "PASS" : "FAIL", dec_px, enc_px);
+        if (ok) passed++;
+        vgxm_pipeline_destroy(half_pipe);
+        vgxm_shader_destroy(fs_half);
+        vgxm_target_destroy(srgb_fbo);
+        vgxm_texture_destroy(srgb_tex);
+    }
+
+    /* --- TEST 20: SceGxmTransfer Hardware 2D Fill, Copy, Colorkey, Downscale & Mipgen --- */
+    {
+        total++;
+        VgxmTextureDesc td;
+        memset(&td, 0, sizeof(td));
+        td.width = 64u; td.height = 64u; td.mip_levels = 1u;
+        td.format = VGXM_TEX_RGBA8; td.domain = VGXM_MEM_CDRAM;
+        td.swizzled = false;
+        td.min_filter = VGXM_FILTER_NEAREST; td.mag_filter = VGXM_FILTER_NEAREST;
+        VgxmTexture *src_t = vgxm_texture_create(&td);
+        VgxmTexture *dst_t = vgxm_texture_create(&td);
+
+        td.width = 32u; td.height = 32u;
+        VgxmTexture *half_t = vgxm_texture_create(&td);
+
+        td.width = 64u; td.height = 64u; td.mip_levels = 4u;
+        VgxmTexture *mip_t = vgxm_texture_create(&td);
+
+        uint32_t c_fill = vgxm_rgba8(200, 40, 80, 255);
+        uint32_t c_key  = vgxm_rgba8(255, 0, 255, 255);
+        uint32_t c_bg   = vgxm_rgba8(20, 180, 60, 255);
+
+        VgxmResult r1 = vgxm_transfer_fill(src_t, 0, 0, 64, 64, c_key, false);
+        VgxmResult r2 = vgxm_transfer_fill(src_t, 16, 16, 32, 32, c_fill, false);
+        VgxmResult r3 = vgxm_transfer_fill(dst_t, 0, 0, 64, 64, c_bg, true);
+        VgxmResult r4 = vgxm_transfer_copy_colorkey(src_t, 0, 0, dst_t, 0, 0, 64, 64,
+                                                    c_key, 0x00FFFFFFu, VGXM_COLORKEY_REJECT, true);
+        /* Fill src_t with 50/50 red & blue checkerboard stripes for 2x2 downscale -> purple (100,0,100) */
+        VgxmResult r5 = vgxm_transfer_fill(src_t, 0, 0, 64, 64, vgxm_rgba8(200, 0, 0, 255), false);
+        for (uint32_t y = 0; y < 64; y += 2) {
+            vgxm_transfer_fill(src_t, 0, y, 64, 1, vgxm_rgba8(0, 0, 200, 255), false);
+        }
+        vgxm_transfer_finish();
+        VgxmResult r6 = vgxm_transfer_downscale(src_t, 0, 0, 64, 64, half_t, 0, 0, true);
+        VgxmResult r7 = vgxm_transfer_copy(src_t, 0, 0, mip_t, 0, 0, 64, 64, true);
+        VgxmResult r8 = vgxm_transfer_generate_mipmaps(mip_t);
+
+        const uint32_t *dst_ptr  = (const uint32_t *)sceGxmTextureGetData(vgxm_texture_raw(dst_t));
+        const uint32_t *half_ptr = (const uint32_t *)sceGxmTextureGetData(vgxm_texture_raw(half_t));
+        uint32_t px_corner = dst_ptr[4 * 64 + 4];   /* rejected magenta -> kept c_bg */
+        uint32_t px_center = dst_ptr[32 * 64 + 32]; /* copied c_fill */
+        uint32_t px_down   = half_ptr[16 * 32 + 16];/* 2x2 box average ~(100,0,100) */
+
+        bool ok = (r1 == VGXM_OK && r2 == VGXM_OK && r3 == VGXM_OK && r4 == VGXM_OK &&
+                   r5 == VGXM_OK && r6 == VGXM_OK && r7 == VGXM_OK && r8 == VGXM_OK) &&
+                  (px_corner == c_bg) && (px_center == c_fill) &&
+                  approx_rgba(px_down, 100, 0, 100, 255, 6);
+        fprintf(g_log, "TEST20_GXM_TRANSFER=%s corner=0x%08X center=0x%08X down=0x%08X miprc=%d\n",
+                ok ? "PASS" : "FAIL", px_corner, px_center, px_down, (int)r8);
+        if (ok) passed++;
+
+        vgxm_texture_destroy(mip_t);
+        vgxm_texture_destroy(half_t);
+        vgxm_texture_destroy(dst_t);
+        vgxm_texture_destroy(src_t);
+    }
+
+    /* --- TEST 21: Hardware Visibility / Occlusion Queries (4 SGX543 Cores) --- */
+    {
+        total++;
+        VgxmQueryPool *qpool = vgxm_query_pool_create(8u);
+        VgxmTargetDesc qfd;
+        vgxm_target_desc_defaults(&qfd, 64u, 64u);
+        qfd.with_depth = true;
+        VgxmTarget *qfbo = vgxm_target_create(&qfd);
+
+        uint32_t q_vis = 0u, q_occ = 999u, q_set = 0u;
+        if (qpool && qfbo) {
+            vgxm_query_pool_reset(qpool);
+            vgxm_query_pool_bind(qpool);
+
+            vgxm_begin_frame();
+            VgxmClear qclr = { true, 0.0f, 0.0f, 0.0f, 1.0f, true, 1.0f, false, 0 };
+            vgxm_begin_pass(qfbo, &qclr);
+
+            ZVert *zv = (ZVert *)vgxm_alloc_transient(8u * sizeof(ZVert), 16u);
+            uint16_t *zi = (uint16_t *)vgxm_alloc_transient(6u * sizeof(uint16_t), 16u);
+            uint32_t c_near = vgxm_rgba8(255, 0, 0, 255);
+            uint32_t c_far  = vgxm_rgba8(0, 255, 0, 255);
+            /* Quad 0 at z = 0.2 (visible) */
+            zv[0] = (ZVert){ -0.5f,  0.5f, 0.2f, c_near };
+            zv[1] = (ZVert){  0.5f,  0.5f, 0.2f, c_near };
+            zv[2] = (ZVert){  0.5f, -0.5f, 0.2f, c_near };
+            zv[3] = (ZVert){ -0.5f, -0.5f, 0.2f, c_near };
+            /* Quad 1 at z = 0.8 (fully occluded behind Quad 0) */
+            zv[4] = (ZVert){ -0.25f,  0.25f, 0.8f, c_far };
+            zv[5] = (ZVert){  0.25f,  0.25f, 0.8f, c_far };
+            zv[6] = (ZVert){  0.25f, -0.25f, 0.8f, c_far };
+            zv[7] = (ZVert){ -0.25f, -0.25f, 0.8f, c_far };
+            zi[0] = 0; zi[1] = 1; zi[2] = 2; zi[3] = 0; zi[4] = 2; zi[5] = 3;
+
+            vgxm_bind_pipeline(zcol_depth_pipe);
+            vgxm_bind_vertex_stream(0u, zv);
+            vgxm_query_begin(0u, VGXM_QUERY_OP_INCREMENT);
+            vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, zi, 6u);
+            vgxm_query_end();
+
+            vgxm_bind_vertex_stream(0u, zv + 4);
+            vgxm_query_begin(1u, VGXM_QUERY_OP_INCREMENT);
+            vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, zi, 6u);
+            vgxm_query_end();
+
+            vgxm_bind_vertex_stream(0u, zv);
+            vgxm_set_depth_state(false, false, VGXM_DEPTH_ALWAYS);
+            vgxm_query_begin(2u, VGXM_QUERY_OP_SET);
+            vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, zi, 6u);
+            vgxm_query_end();
+
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            q_vis = vgxm_query_get_result(qpool, 0u);
+            q_occ = vgxm_query_get_result(qpool, 1u);
+            q_set = vgxm_query_get_result(qpool, 2u);
+            vgxm_end_frame();
+            vgxm_query_pool_bind(NULL);
+        }
+
+        bool ok = qpool && qfbo && (q_vis >= 500u) && (q_occ == 0u) && (q_set > 0u);
+        fprintf(g_log, "TEST21_VISIBILITY_QUERIES=%s vis=%u occ=%u set=%u\n",
+                ok ? "PASS" : "FAIL", q_vis, q_occ, q_set);
+        if (ok) passed++;
+        vgxm_target_destroy(qfbo);
+        vgxm_query_pool_destroy(qpool);
+    }
+
+    /* --- TEST 22: SceGxmDeferredContext Multi-Threaded Worker Recording & Replay --- */
+    {
+        total++;
+        VgxmDeferredContext *dctx = vgxm_deferred_create(NULL);
+        uint32_t dpix[16];
+        for (int i = 0; i < 16; ++i) dpix[i] = vgxm_rgba8(64, 210, 240, 255);
+        VgxmTextureDesc dtd;
+        memset(&dtd, 0, sizeof(dtd));
+        dtd.width = 4u; dtd.height = 4u; dtd.mip_levels = 1u;
+        dtd.format = VGXM_TEX_RGBA8; dtd.domain = VGXM_MEM_CDRAM;
+        dtd.initial_data = dpix;
+        VgxmTexture *dtex = vgxm_texture_create(&dtd);
+
+        uint32_t out_px = 0u;
+        VgxmResult exec_rc = VGXM_ERR_INVALID_ARG;
+        DeferredWorkerArgs wargs;
+        memset(&wargs, 0, sizeof(wargs));
+        wargs.dctx = dctx; wargs.pipe = quad_pipe; wargs.tex = dtex;
+
+        if (dctx && dtex) {
+            SceUID th = sceKernelCreateThread("vgxm_dctx_worker", deferred_worker_fn,
+                                              0x10000100, 0x10000, 0, 0, NULL);
+            if (th >= 0) {
+                DeferredWorkerArgs *ptr = &wargs;
+                sceKernelStartThread(th, sizeof(ptr), &ptr);
+                sceKernelWaitThreadEnd(th, NULL, NULL);
+                sceKernelDeleteThread(th);
+            }
+
+            if (wargs.rc == VGXM_OK && wargs.list.valid) {
+                vgxm_begin_frame();
+                vgxm_begin_pass(out_fbo, &black);
+                exec_rc = vgxm_execute_command_list(&wargs.list);
+                vgxm_end_pass();
+                vgxm_wait_idle();
+                out_px = read_fbo_px(out_fbo, 32, 32);
+                vgxm_end_frame();
+            }
+        }
+
+        bool ok = dctx && dtex && (wargs.rc == VGXM_OK) && (exec_rc == VGXM_OK) &&
+                  approx_rgba(out_px, 64, 210, 240, 255, 2);
+        fprintf(g_log, "TEST22_DEFERRED_MT_CMDLIST=%s rec=%d exec=%d px=0x%08X\n",
+                ok ? "PASS" : "FAIL", (int)wargs.rc, (int)exec_rc, out_px);
+        if (ok) passed++;
+        vgxm_texture_destroy(dtex);
+        vgxm_deferred_destroy(dctx);
+    }
+
+    /* --- TEST 23: Expanded 22-Shader Starter Bank + .vgxt Pre-Swizzled Loader --- */
+    {
+        total++;
+        VgxmBank *sbank = vgxm_starter_bank_open();
+        static const char *const vs_names[9] = {
+            "unlit_tex_v", "vcolor_v", "lit_phong_v", "skinned_lit_v",
+            "skybox_cube_v", "post_fx_v", "lit_fog_vcolor_v", "depth_only_v",
+            "lit_shadow_v"
+        };
+        static const char *const fs_names[12] = {
+            "unlit_tex_f", "unlit_alphatest_f", "vcolor_f", "lit_phong_f",
+            "skybox_cube_f", "post_fx_f", "lit_fog_vcolor_f", "depth_only_f",
+            "lit_shadow_f", "lit_normalmap_f", "yuv_video_f", "blend_composite_f"
+        };
+        bool all22 = (sbank != NULL);
+        for (int i = 0; i < 9; ++i) {
+            VgxmShader *s = vgxm_bank_get_shader(sbank, vs_names[i], VGXM_STAGE_VERTEX);
+            if (!s) all22 = false;
+            vgxm_shader_destroy(s);
+        }
+        VgxmShader *s_nmv = vgxm_bank_get_shader(sbank, "lit_normalmap_v", VGXM_STAGE_VERTEX);
+        if (!s_nmv) all22 = false;
+        vgxm_shader_destroy(s_nmv);
+        for (int i = 0; i < 12; ++i) {
+            VgxmShader *s = vgxm_bank_get_shader(sbank, fs_names[i], VGXM_STAGE_FRAGMENT);
+            if (!s) all22 = false;
+            vgxm_shader_destroy(s);
+        }
+        vgxm_bank_destroy(sbank);
+
+        /* Build an in-memory 4x4 pre-swizzled .vgxt blob and load via vgxm_texture_load_vgxt_mem() */
+        uint8_t vgxt_blob[sizeof(VgxtHeader) + 16 * 4];
+        memset(vgxt_blob, 0, sizeof(vgxt_blob));
+        VgxtHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        memcpy(hdr.magic, "VGXT", 4);
+        hdr.version = 1u; hdr.format = (uint16_t)VGXM_TEX_RGBA8;
+        hdr.width = 4u; hdr.height = 4u; hdr.mip_levels = 1u;
+        hdr.flags = 1u; /* swizzled */
+        hdr.payload_bytes = 64u;
+        memcpy(vgxt_blob, &hdr, sizeof(hdr));
+        uint32_t *vpix = (uint32_t *)(vgxt_blob + sizeof(hdr));
+        for (int i = 0; i < 16; ++i) vpix[i] = vgxm_rgba8(180, 70, 230, 255);
+
+        VgxmTexture *vtex = vgxm_texture_load_vgxt_mem(vgxt_blob, sizeof(vgxt_blob), VGXM_MEM_CDRAM);
+        uint32_t vpx = 0u;
+        if (vtex) {
+            vgxm_begin_frame();
+            vgxm_begin_pass(out_fbo, &black);
+            draw_full_quad(quad_pipe, vtex);
+            vgxm_end_pass();
+            vgxm_wait_idle();
+            vpx = read_fbo_px(out_fbo, 32, 32);
+            vgxm_end_frame();
+        }
+        bool ok = all22 && vtex && approx_rgba(vpx, 180, 70, 230, 255, 2);
+        fprintf(g_log, "TEST23_STARTER22_AND_VGXT=%s all22=%d vgxt_px=0x%08X\n",
+                ok ? "PASS" : "FAIL", (int)all22, vpx);
+        if (ok) passed++;
+        vgxm_texture_destroy(vtex);
+    }
+
+    /* --- TEST 24: Upgraded 2D Shapes + SDL2-Style Batched 2D Renderer Backend --- */
+    {
+        total++;
+        vgxm_2d_init();
+        vgxm_begin_frame();
+        vgxm_begin_pass(out_fbo, &black);
+        vgxm_2d_begin();
+        vgxm_2d_circle(32.0f, 32.0f, 24.0f, 24u, vgxm_rgba8(240, 190, 40, 255));
+        vgxm_2d_line(0.0f, 4.0f, 64.0f, 4.0f, 4.0f, vgxm_rgba8(40, 230, 220, 255));
+        vgxm_2d_end();
+        vgxm_end_pass();
+        vgxm_wait_idle();
+        uint32_t circ_px = read_fbo_px(out_fbo, 32, 32);
+        uint32_t line_px = read_fbo_px(out_fbo, 32, 4);
+        vgxm_end_frame();
+        vgxm_2d_shutdown();
+
+        float tw = 0.0f, th = 0.0f;
+        vgxm_2d_measure_text(2.0f, "VITAGXM", &tw, &th);
+
+        /* Exercise backends/sdl_render_vitagxm.c with offscreen target + copy_ex */
+        VgxmR2D *r2d = vgxm_r2d_create();
+        VgxmR2DTexture *rt = vgxm_r2d_create_texture(r2d, 64u, 64u, VGXM_TEX_RGBA8, true);
+        uint32_t r2d_px = 0u;
+        if (r2d && rt) {
+            vgxm_r2d_set_target(r2d, rt);
+            vgxm_r2d_set_draw_color(r2d, 10, 20, 30, 255);
+            vgxm_r2d_clear(r2d);
+            vgxm_r2d_set_draw_color(r2d, 250, 90, 140, 255);
+            VgxmR2DRect rc = { 16.0f, 16.0f, 32.0f, 32.0f };
+            vgxm_r2d_fill_rect(r2d, &rc);
+            vgxm_r2d_present(r2d);
+            vgxm_wait_idle();
+
+            const SceGxmTexture *raw = vgxm_texture_raw(vgxm_r2d_texture_raw(rt));
+            const uint32_t *data = (const uint32_t *)sceGxmTextureGetData(raw);
+            uint32_t spx = sceGxmTextureGetStride(raw) / 4u;
+            r2d_px = data[32 * spx + 32];
+        }
+        vgxm_r2d_destroy_texture(rt);
+        vgxm_r2d_destroy(r2d);
+
+        bool ok = approx_rgba(circ_px, 240, 190, 40, 255, 3) &&
+                  approx_rgba(line_px,  40, 230,220, 255, 3) &&
+                  (tw > 60.0f && th >= 16.0f) &&
+                  approx_rgba(r2d_px, 250, 90, 140, 255, 3) &&
+                  (g_val_errs == 0u);
+        fprintf(g_log, "TEST24_2D_SHAPES_AND_R2D=%s circ=0x%08X line=0x%08X r2d=0x%08X tw=%.1f val_err=%u\n",
+                ok ? "PASS" : "FAIL", circ_px, line_px, r2d_px, tw, g_val_errs);
         if (ok) passed++;
     }
 

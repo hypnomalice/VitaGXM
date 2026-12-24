@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: MIT */
+/* Dual-texture blend compositor (pairs with post_fx_v or unlit_tex_v).
+ * u_blend_mode.x: 0=screen, 1=overlay, 2=difference, 3=additive-clamped; y=opacity.
+ */
+float4 main(
+    float2 v_uv : TEXCOORD0,
+    uniform sampler2D u_tex     : TEXUNIT0, /* foreground / overlay texture */
+    uniform sampler2D u_dst_tex : TEXUNIT1, /* background / scene texture */
+    uniform float4 u_tint,
+    uniform float4 u_blend_mode
+) : COLOR {
+    float4 src = tex2D(u_tex, v_uv) * u_tint;
+    float4 dst = tex2D(u_dst_tex, v_uv);
+    float3 s = src.rgb;
+    float3 d = dst.rgb;
+    float3 blended;
+    if (u_blend_mode.x < 0.5f) {
+        blended = 1.0f - (1.0f - s) * (1.0f - d);
+    } else if (u_blend_mode.x < 1.5f) {
+        float3 lo = 2.0f * d * s;
+        float3 hi = 1.0f - 2.0f * (1.0f - d) * (1.0f - s);
+        blended = float3(d.r < 0.5f ? lo.r : hi.r,
+                         d.g < 0.5f ? lo.g : hi.g,
+                         d.b < 0.5f ? lo.b : hi.b);
+    } else if (u_blend_mode.x < 2.5f) {
+        blended = abs(d - s);
+    } else {
+        blended = saturate(d + s);
+    }
+    float k = saturate(src.a * u_blend_mode.y);
+    return float4(lerp(d, blended, k), dst.a);
+}

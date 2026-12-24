@@ -1,4 +1,4 @@
-# VitaGXM 1.4 API Reference
+# VitaGXM 1.5 API Reference
 
 VitaGXM exposes five public headers under `include/vitagxm/`:
 - `<vitagxm/vitagxm.h>` (includes `vitagxm_types.h`) — Core 3D GPU lifecycle, internal resolution scaling, targets, buffers, textures, cubemaps, YUV video interop, shaders, pipelines, UBOs, dynamic state, and drawing.
@@ -171,16 +171,27 @@ void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count)
 
 ---
 
-## 7. Built-in 2D Batcher (`<vitagxm/vitagxm_2d.h>`)
+## 7. Built-in 2D Batcher (`<vitagxm/vitagxm_2d.h>`) & Optional TrueType (`<vitagxm/vitagxm_ttf.h>`)
 
 ```c
 VgxmResult vgxm_2d_init(void);
 void vgxm_2d_shutdown(void);
 void vgxm_2d_begin(void);
 void vgxm_2d_rect(float x, float y, float w, float h, uint32_t abgr);
+void vgxm_2d_rect_outline(float x, float y, float w, float h, float thickness, uint32_t abgr);
+void vgxm_2d_line(float x0, float y0, float x1, float y1, float thickness, uint32_t abgr);
+void vgxm_2d_triangle(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t abgr);
+void vgxm_2d_circle(float cx, float cy, float radius, uint32_t segments, uint32_t abgr);
+void vgxm_2d_circle_outline(float cx, float cy, float radius, float thickness, uint32_t segments, uint32_t abgr);
 void vgxm_2d_sprite(const VgxmTexture *tex, float x, float y, float w, float h,
                     float u0, float v0, float u1, float v1, uint32_t abgr);
+void vgxm_2d_sprite_ex(const VgxmTexture *tex, float x, float y, float w, float h,
+                       float u0, float v0, float u1, float v1,
+                       float origin_x, float origin_y, float angle_rad, uint32_t abgr);
+void vgxm_2d_nineslice(const VgxmTexture *tex, float x, float y, float w, float h,
+                       float border_l, float border_t, float border_r, float border_b, uint32_t abgr);
 void vgxm_2d_text(float x, float y, float scale, uint32_t abgr, const char *text);
+void vgxm_2d_measure_text(float scale, const char *text, float *out_w, float *out_h);
 void vgxm_2d_printf(float x, float y, float scale, uint32_t abgr, const char *fmt, ...);
 void vgxm_2d_flush(void);
 void vgxm_2d_end(void);
@@ -188,18 +199,54 @@ void vgxm_builtin_2d_shaders(const void **out_vs_gxp, size_t *out_vs_size,
                              const void **out_fs_gxp, size_t *out_fs_size);
 ```
 
-Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,024 quads per texture into a single draw call. `vgxm_builtin_2d_shaders()` exposes the embedded 2D bytecode for custom UI backends such as [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp).
+Uses embedded pure-MIT shaders and VitaGXM's transient ring, batching up to 1,024 quads per texture into a single draw call. `vgxm_builtin_2d_shaders()` exposes the embedded 2D bytecode for custom UI backends (ImGui, Nuklear, SDL2 2D).
 
 ---
 
-## 8. 1-Line Profiler HUD (`<vitagxm/vitagxm_debug.h>`) & Starter Shader Bank (`<vitagxm/vitagxm_starter.h>`)
+## 8. Hardware 2D Blitter (`SceGxmTransfer`), Visibility Queries & Deferred Command Lists
+
+```c
+/* Hardware 2D blitter (zero 3D scene slots consumed) */
+VgxmResult vgxm_transfer_fill(VgxmTexture *dst, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t abgr, bool wait);
+VgxmResult vgxm_transfer_copy(const VgxmTexture *src, uint32_t sx, uint32_t sy, VgxmTexture *dst, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h, bool wait);
+VgxmResult vgxm_transfer_copy_colorkey(const VgxmTexture *src, uint32_t sx, uint32_t sy, VgxmTexture *dst, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h, uint32_t key_color, uint32_t key_mask, VgxmColorKeyMode key_mode, bool wait);
+VgxmResult vgxm_transfer_downscale(const VgxmTexture *src, uint32_t sx, uint32_t sy, uint32_t sw, uint32_t sh, VgxmTexture *dst, uint32_t dx, uint32_t dy, bool wait);
+VgxmResult vgxm_transfer_generate_mipmaps(VgxmTexture *tex);
+VgxmResult vgxm_transfer_finish(void);
+
+/* 4-core SGX543 visibility / occlusion queries */
+VgxmQueryPool *vgxm_query_pool_create(uint32_t count);
+void           vgxm_query_pool_destroy(VgxmQueryPool *pool);
+VgxmResult     vgxm_query_pool_bind(VgxmQueryPool *pool);
+void           vgxm_query_pool_reset(VgxmQueryPool *pool);
+void           vgxm_query_begin(uint32_t index, VgxmQueryOp op);
+void           vgxm_query_end(void);
+uint32_t       vgxm_query_get_result(const VgxmQueryPool *pool, uint32_t index);
+
+/* Multi-threaded deferred command lists (ARM Cores 1 & 2) */
+void                 vgxm_deferred_desc_defaults(VgxmDeferredDesc *desc);
+VgxmDeferredContext *vgxm_deferred_create(const VgxmDeferredDesc *desc);
+void                 vgxm_deferred_destroy(VgxmDeferredContext *dctx);
+VgxmResult           vgxm_deferred_begin(VgxmDeferredContext *dctx);
+VgxmResult           vgxm_deferred_end(VgxmDeferredContext *dctx, VgxmCommandList *out_list);
+VgxmResult           vgxm_execute_command_list(const VgxmCommandList *list);
+void                *vgxm_dctx_alloc_transient(VgxmDeferredContext *dctx, size_t bytes, size_t align);
+/* Full vgxm_dctx_* recording API mirrors vgxm_* draw/state commands */
+```
+
+- **Textures & sRGB:** `VGXM_TEX_P4_RGBA` adds 4-bit 16-color paletted textures (`vgxm_texture_set_palette()` accepts 16 entries for P4 or 256 for P8). Set `VgxmTextureDesc.srgb = true` (or call `vgxm_texture_set_srgb()`) for hardware sRGB→linear decode, and `VgxmTargetDesc.srgb = true` with `HALF4` output pipelines for hardware PBE linear→sRGB encode.
+- **Pre-swizzled `.vgxt` loader (`<vitagxm/vitagxm_texfile.h>`):** `vgxm_texture_load_vgxt_file()` / `vgxm_texture_load_vgxt_mem()` load pre-swizzled mipmapped assets created by `tools/vgxm_texconv.py`.
+- **C++17 RAII (`<vitagxm/vitagxm.hpp>`):** Move-only handles (`vgxm::Context`, `Texture`, `Target`, `Buffer`, `Pipeline`, `QueryPool`, `DeferredContext`, `FrameScope`, `PassScope`, `Batch2DScope`).
+
+---
+
+## 9. 1-Line Profiler HUD (`<vitagxm/vitagxm_debug.h>`) & 22-Shader Starter Bank (`<vitagxm/vitagxm_starter.h>`)
 
 ```c
 /* Pure-MIT C11 telemetry HUD (FPS, CPU ms, resolution, draws/verts, CDRAM/LPDDR bars) */
 void vgxm_debug_draw_hud(VgxmDebugCorner corner);
 
-/* Embedded 11-shader pre-baked MIT starter bank (unlit_tex, vcolor, lit_phong,
- * skinned_lit_v, skybox_cube, post_fx) — zero disk I/O, zero libshacccg.suprx */
+/* Embedded 22-shader pre-baked MIT starter bank (12.6 KiB) — zero disk I/O, zero libshacccg.suprx */
 VgxmBank *vgxm_starter_bank_open(void);
 ```
 
@@ -207,8 +254,9 @@ Both modules compile into separate translation units and dead-code strip to `0` 
 
 ---
 
-## 9. Companion Backends, Tools & Verification
+## 10. Companion Backends, Tools & Verification
 
-- **Dear ImGui Renderer Backend:** [backends/imgui_impl_vitagxm.h](../backends/imgui_impl_vitagxm.h) / [backends/imgui_impl_vitagxm.cpp](../backends/imgui_impl_vitagxm.cpp) — Pure-MIT Dear ImGui renderer with zero `vitaGL` dependency.
-- **On-Device Shader Baker:** [tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/) (`VGXMB0002`) — Compiles `ux0:data/vgxm_baker/in/*.cg` to `ux0:data/vgxm_baker/out/*.gxp` on a dev Vita so shipping games stay pure-MIT.
-- **Hardware Readback Self-Test:** [tests/hw_selftest/](../tests/hw_selftest/) (`VGXMT0001`) — Automated 12-path GPU pixel readback suite (`swizzle`, `P8_RGBA` palette swap, `RGBA16F` HDR, vertex+fragment UBOs, `vgxm_draw_instanced`, `4x MSAA`, `DXT1/3/5`, `PVRT4`, swizzled mipmaps `0..4`, vertex texture fetch, `>65K` non-indexed draws, `preserve_depth` + 120-frame leak-free allocator stress).
+- **Opt-In Backends ([backends/README.md](../backends/README.md)):** Pure-MIT Dear ImGui (`imgui_impl_vitagxm.{h,cpp}`), Pure-C Nuklear (`nuklear_vitagxm.h`), and SDL2-style batched 2D renderer (`sdl_render_vitagxm.{h,c}`).
+- **On-Device & LAN Shader Baker ([tools/vgxm_shader_baker/](../tools/vgxm_shader_baker/)):** `VGXMB0002` + `tools/bake_remote.py` (TCP `:9099` + optional `psp2cgc` fallback) + `vitagxm_compile_shaders()` in CMake.
+- **Offline Pre-Swizzler ([tools/vgxm_texconv.py](../tools/vgxm_texconv.py)):** Pre-swizzles, generates mipmaps, and quantizes P4/P8 palettes into `.vgxt`.
+- **Hardware Readback Self-Test ([tests/hw_selftest/](../tests/hw_selftest/)):** Automated **24/24 PASS** GPU pixel readback suite on retail PS Vita hardware + Vita3K verified.

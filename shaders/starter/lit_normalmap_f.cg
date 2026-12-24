@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float3 v_wpos : TEXCOORD0,
+    float3 v_wnrm : TEXCOORD1,
+    float4 v_wtan : TEXCOORD2,
+    float2 v_uv   : TEXCOORD3,
+    uniform sampler2D u_tex        : TEXUNIT0,
+    uniform sampler2D u_normal_tex : TEXUNIT1,
+    uniform float4 u_light_dir,
+    uniform float4 u_light_col,
+    uniform float4 u_ambient,
+    uniform float4 u_eye_pos,
+    uniform float4 u_mat_params /* x = spec_strength, y = spec_power, z = normal_scale, w = alpha_cutout */
+) : COLOR {
+    float4 albedo = tex2D(u_tex, v_uv);
+    if (albedo.a < u_mat_params.w) {
+        discard;
+    }
+
+    float3 N0 = normalize(v_wnrm);
+    float3 T  = normalize(v_wtan.xyz - N0 * dot(N0, v_wtan.xyz));
+    float3 B  = cross(N0, T) * v_wtan.w;
+
+    float3 n_ts = tex2D(u_normal_tex, v_uv).xyz * 2.0f - 1.0f;
+    n_ts.xy *= max(u_mat_params.z, 0.0f);
+    float3 N = normalize(T * n_ts.x + B * n_ts.y + N0 * n_ts.z);
+
+    float3 L = normalize(u_light_dir.xyz);
+    float3 V = normalize(u_eye_pos.xyz - v_wpos);
+    float3 H = normalize(L + V);
+
+    float ndl = max(dot(N, L), 0.0f);
+    float spec = pow(max(dot(N, H), 0.0f), max(u_mat_params.y, 1.0f)) * u_mat_params.x * (ndl > 0.0f ? 1.0f : 0.0f);
+
+    float3 lit = albedo.rgb * (u_ambient.rgb + u_light_col.rgb * ndl) + u_light_col.rgb * spec;
+    return float4(lit, albedo.a);
+}

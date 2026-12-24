@@ -1,24 +1,37 @@
-# VitaGXM On-Device `.cg -> .gxp` Shader Baker
+# VitaGXM On-Device & LAN Remote `.cg -> .gxp` Shader Baker
 
 VitaGXM ships **100% pure-MIT** when built with `VITAGXM_ENABLE_RUNTIME_CG=OFF` (precompiled `.gxp` shaders packed into `.gxb` banks via `vitagxm_pack_shaders()`).
 
-Because no open-source desktop `.cg -> .gxp` compiler exists for PowerVR SGX543 USSE bytecode, this optional developer utility compiles your `.cg` shaders **once on your PS Vita** into `.gxp` binaries that you can then check into your repository or pack into `.gxb` banks — keeping your shipping game pure-MIT with zero runtime shader compilation stalls and zero `libshacccg.suprx` requirement for end users.
+This optional developer utility compiles your `.cg` shaders on your dev PS Vita into validated `.gxp` binaries so your shipping game stays **100% MIT** with instant startup, zero shader stutter, and **zero `libshacccg.suprx` required for end users**.
 
-## Workflow
+## Mode 1: 1-Command LAN Remote Baking (Recommended, `v1.5.0+`)
 
-1. Build `VitaGXM_ShaderBaker.vpk` (requires `vitaShaRK` + `SceShaccCgExt` on your dev machine only):
+1. Launch **VitaGXM Shader Baker** (`VGXMB0002`) on your PS Vita. It prints its LAN IP and listens on **TCP port `9099`**.
+2. From your PC, compile, cache, and pack shaders directly over Wi-Fi:
    ```bash
-   cmake -B build-baker \
-     -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake \
-     -DVITAGXM_VITASHARK_PREFIX=/path/to/vitashark-prefix
-   cmake --build build-baker -j
+   # Verify connection
+   python3 tools/bake_remote.py --host <VITA_IP> --ping
+
+   # Compile shaders and pack a .gxb bank in one command
+   python3 tools/bake_remote.py --host <VITA_IP> \
+       --out build/gxp --pack assets/shaders.gxb shaders/*.cg
    ```
-2. Install `VitaGXM_ShaderBaker.vpk` on your PS Vita (with `ur0:data/libshacccg.suprx` installed on your dev Vita).
-3. Copy your `.cg` shader sources to `ux0:data/vgxm_baker/in/` using the stage naming suffixes:
-   - Vertex shaders: `*_v.cg`, `*_vs.cg`, `*_vert.cg`, or `*.vert.cg`
-   - Fragment shaders: `*_f.cg`, `*_fs.cg`, `*_frag.cg`, or `*.frag.cg`
-4. Launch **VitaGXM Shader Baker** on your Vita.
-   - Every `.cg` file is compiled and validated against `sceGxmProgramCheck` + `sceGxmShaderPatcherRegisterProgram`.
-   - Compiled binaries are written to `ux0:data/vgxm_baker/out/<stem>.gxp`.
-   - Full log is written to `ux0:data/vgxm_baker/log.txt`.
-5. Copy `ux0:data/vgxm_baker/out/*.gxp` back to your PC and pack them with `vitagxm_pack_shaders()` in CMake!
+3. Or integrate directly into CMake via `vitagxm_compile_shaders()` (auto-detects local `psp2cgc` or `VITAGXM_BAKER_HOST=<VITA_IP>`):
+   ```cmake
+   vitagxm_compile_shaders(OUTPUT_VAR MY_GXPS SHADERS shaders/my_v.cg shaders/my_f.cg)
+   vitagxm_pack_shaders(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders.gxb" SHADERS ${MY_GXPS})
+   ```
+
+## Mode 2: Offline Batch Folder (`ux0:data/vgxm_baker/`)
+
+1. Copy `.cg` sources into `ux0:data/vgxm_baker/in/` (`*_v.cg` / `*_vs.cg` / `*_vert.cg` for vertex, `*_f.cg` / `*_fs.cg` / `*_frag.cg` for fragment).
+2. Launch **VitaGXM Shader Baker**. Validated `.gxp` binaries are written to `ux0:data/vgxm_baker/out/` with a log in `ux0:data/vgxm_baker/log.txt`.
+
+## Building `VitaGXM_ShaderBaker.vpk`
+
+```bash
+cmake -S tools/vgxm_shader_baker -B build-baker \
+  -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake \
+  -DVITAGXM_VITASHARK_PREFIX=/path/to/vitashark-prefix
+cmake --build build-baker -j
+```

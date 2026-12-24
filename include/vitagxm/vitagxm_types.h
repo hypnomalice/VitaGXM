@@ -19,12 +19,31 @@ extern "C" {
 #define VGXM_MAX_TEX_UNITS   16u
 #define VGXM_MAX_UBO_SLOTS   14u
 
-typedef struct VgxmTarget   VgxmTarget;
-typedef struct VgxmBuffer   VgxmBuffer;
-typedef struct VgxmTexture  VgxmTexture;
-typedef struct VgxmShader   VgxmShader;
-typedef struct VgxmBank     VgxmBank;
-typedef struct VgxmPipeline VgxmPipeline;
+typedef struct VgxmTarget          VgxmTarget;
+typedef struct VgxmBuffer          VgxmBuffer;
+typedef struct VgxmTexture         VgxmTexture;
+typedef struct VgxmShader          VgxmShader;
+typedef struct VgxmBank            VgxmBank;
+typedef struct VgxmPipeline        VgxmPipeline;
+typedef struct VgxmQueryPool       VgxmQueryPool;
+typedef struct VgxmDeferredContext VgxmDeferredContext;
+
+/** Opaque handle to a finalized GPU command list recorded on a VgxmDeferredContext. */
+typedef struct {
+    SceGxmCommandList gxm_list;
+    bool              valid;
+} VgxmCommandList;
+
+typedef enum {
+    VGXM_QUERY_OP_INCREMENT = 0, /* Count passing samples/pixels across GPU cores */
+    VGXM_QUERY_OP_SET       = 1  /* Boolean occlusion test (non-zero if any pixel passed) */
+} VgxmQueryOp;
+
+typedef enum {
+    VGXM_COLORKEY_NONE   = 0,
+    VGXM_COLORKEY_PASS   = 1, /* Copy only pixels matching key */
+    VGXM_COLORKEY_REJECT = 2  /* Skip pixels matching key (transparent sprite blit) */
+} VgxmColorKeyMode;
 
 typedef enum {
     VGXM_OK = 0,
@@ -71,7 +90,8 @@ typedef enum {
     VGXM_TEX_YUV420P2_BT709, /* NV12 BT.709 hardware CSC (SceAvPlayer HD) */
     VGXM_TEX_YVU420P2_BT601, /* NV21 BT.601 hardware CSC */
     VGXM_TEX_YUV420P3_BT601, /* I420 3-plane BT.601 hardware CSC (ffmpeg SD) */
-    VGXM_TEX_YUV420P3_BT709  /* I420 3-plane BT.709 hardware CSC (ffmpeg HD) */
+    VGXM_TEX_YUV420P3_BT709, /* I420 3-plane BT.709 hardware CSC (ffmpeg HD) */
+    VGXM_TEX_P4_RGBA         /* 4-bit 16-color paletted texture (2 pixels/byte, low nibble = even X) */
 } VgxmTextureFormat;
 
 /** Color surface format for offscreen VgxmTarget render targets. */
@@ -124,7 +144,8 @@ typedef enum {
     VGXM_BLEND_PREMUL_ALPHA, /* src * 1    + dst * (1 - srcA) */
     VGXM_BLEND_ADDITIVE,     /* src * srcA + dst * 1          */
     VGXM_BLEND_MULTIPLY,     /* src * dst  + dst * 0          */
-    VGXM_BLEND_CUSTOM        /* uses VgxmPipelineDesc.custom_blend */
+    VGXM_BLEND_CUSTOM,       /* uses VgxmPipelineDesc.custom_blend */
+    VGXM_BLEND_PROGRAMMABLE  /* tile-memory programmable blend (Cg __pixel_in, blendInfo = NULL) */
 } VgxmBlendPreset;
 
 typedef enum {
@@ -243,6 +264,7 @@ typedef struct {
     bool     preserve_depth;           /* If true, enables force-load + force-store across scenes */
     uint32_t scenes_per_frame;         /* 0 = default (4) */
     VgxmColorFormat color_format;      /* Default: VGXM_COLOR_RGBA8 */
+    bool     srgb;                     /* Hardware linear->sRGB PBE encode (use HALF4 output_format) */
 } VgxmTargetDesc;
 
 typedef struct {
@@ -265,8 +287,9 @@ typedef struct {
     VgxmWrap          wrap_v;          /* Default: VGXM_WRAP_CLAMP */
     const void       *initial_data;    /* Optional level-0 pixels */
     size_t            initial_bytes;   /* 0 = auto for uncompressed formats */
-    const uint32_t   *palette_rgba;    /* 256 RGBA8 entries for VGXM_TEX_P8_RGBA */
+    const uint32_t   *palette_rgba;    /* 256 entries for P8_RGBA, or 16 entries for P4_RGBA */
     bool              pre_swizzled;    /* If false & swizzled==true, CPU Morton-swizzles on upload */
+    bool              srgb;            /* Hardware sRGB->linear gamma decode on RGB sample */
 } VgxmTextureDesc;
 
 typedef struct {
@@ -278,7 +301,15 @@ typedef struct {
     VgxmFilter        mag_filter;      /* Default: VGXM_FILTER_LINEAR */
     const void       *face_data[6];    /* Optional level-0 pixels for +X,-X,+Y,-Y,+Z,-Z */
     bool              pre_swizzled;    /* If false, CPU Morton-swizzles each linear face on upload */
+    bool              srgb;            /* Hardware sRGB->linear gamma decode on RGB sample */
 } VgxmCubeTextureDesc;
+
+typedef struct {
+    uint32_t vdm_bytes;                /* Default: 64 KiB per frame slot */
+    uint32_t vertex_bytes;             /* Default: 512 KiB per frame slot */
+    uint32_t fragment_bytes;           /* Default: 256 KiB per frame slot */
+    uint32_t transient_bytes;          /* Default: 1 MiB per frame slot for thread-local VBO/IBO/UBO */
+} VgxmDeferredDesc;
 
 typedef struct {
     const char             *semantic;        /* Vertex shader input parameter name */

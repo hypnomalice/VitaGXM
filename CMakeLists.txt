@@ -5,7 +5,7 @@ if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
-project(VitaGXM VERSION 1.4.0 LANGUAGES C)
+project(VitaGXM VERSION 1.5.0 LANGUAGES C)
 
 if(NOT VITA)
     message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
@@ -26,6 +26,9 @@ add_library(VitaGXM STATIC
     src/vgxm_texture.c
     src/vgxm_shader.c
     src/vgxm_pipeline.c
+    src/vgxm_transfer.c
+    src/vgxm_query.c
+    src/vgxm_deferred.c
     src/vgxm_2d.c
     src/vgxm_debug.c
     src/vgxm_intro.c
@@ -50,7 +53,7 @@ target_include_directories(VitaGXM
 target_compile_options(VitaGXM PRIVATE
     -Wall -Wextra -Wno-unused-parameter
     -ffunction-sections -fdata-sections
-    -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard
+    -mcpu=cortex-a9 -mfpu=neon
 )
 
 target_link_options(VitaGXM PUBLIC -Wl,--gc-sections)
@@ -99,7 +102,7 @@ install(TARGETS VitaGXM
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 install(DIRECTORY include/vitagxm DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES cmake/VitaGXMShaders.cmake tools/vgxm_pack_bank.py
+install(FILES cmake/VitaGXMShaders.cmake tools/vgxm_pack_bank.py tools/bake_remote.py
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VitaGXM
 )
 install(EXPORT VitaGXMTargets
@@ -141,4 +144,5 @@ if(VITAGXM_BUILD_EXAMPLES AND VITAGXM_IS_TOP_LEVEL)
     add_subdirectory(examples/02_feature_stress)
     add_subdirectory(examples/03_shadow_mapping)
     add_subdirectory(examples/04_2d_sprites)
+    add_subdirectory(examples/05_video_yuv)
 endif()

@@ -172,8 +172,11 @@ VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
                                     uint32_t w, uint32_t h,
                                     const void *pixels, uint32_t src_row_pitch_bytes);
 
-/** Replace the 256-entry RGBA8 palette on a VGXM_TEX_P8_RGBA paletted texture. */
+/** Replace the palette on a VGXM_TEX_P8_RGBA (256 entries) or VGXM_TEX_P4_RGBA (16 entries) texture. */
 VgxmResult vgxm_texture_set_palette(VgxmTexture *tex, const uint32_t *palette_rgba);
+
+/** Enable or disable hardware sRGB->linear gamma decoding on RGB channels when sampling. */
+VgxmResult vgxm_texture_set_srgb(VgxmTexture *tex, bool enabled);
 
 /**
  * Generate and upload a full 2x2 box-filtered mipmap chain from linear RGBA8 level-0 pixels
@@ -352,6 +355,132 @@ void vgxm_draw_instanced(VgxmPrimitive prim, VgxmIndexType index_type,
 
 /** Issue a non-indexed draw call using VitaGXM's sequential 16-bit index buffer (supports >65535 verts via stream base offset). */
 void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count);
+
+/* =========================================================================
+ * Hardware 2D Blitter (SceGxmTransfer — zero 3D scene slots consumed)
+ * ========================================================================= */
+
+/** Fill a rectangle in a linear uncompressed texture using SGX543's hardware 2D engine. */
+VgxmResult vgxm_transfer_fill(VgxmTexture *dst, uint32_t x, uint32_t y,
+                              uint32_t w, uint32_t h, uint32_t abgr, bool wait);
+
+/**
+ * Hardware 2D copy / format convert / linear<->swizzled convert between GPU textures
+ * (including borrowed VgxmTarget color textures). Pass wait=true to synchronize immediately
+ * or batch multiple transfers and call vgxm_transfer_finish() once.
+ */
+VgxmResult vgxm_transfer_copy(const VgxmTexture *src, uint32_t sx, uint32_t sy,
+                              VgxmTexture *dst, uint32_t dx, uint32_t dy,
+                              uint32_t w, uint32_t h, bool wait);
+
+/** Hardware 2D copy with colorkey pass/reject (useful for retro 2D sprite masks). */
+VgxmResult vgxm_transfer_copy_colorkey(const VgxmTexture *src, uint32_t sx, uint32_t sy,
+                                       VgxmTexture *dst, uint32_t dx, uint32_t dy,
+                                       uint32_t w, uint32_t h,
+                                       uint32_t key_color, uint32_t key_mask,
+                                       VgxmColorKeyMode key_mode, bool wait);
+
+/**
+ * Hardware 2x2 box-filter downscale (src width/height must be even >= 2; writes sw/2 x sh/2
+ * into dst at (dx, dy)). Supports linear RGBA8, RGB565, RGBA4444, RGBA5551, U8, and L8A8.
+ */
+VgxmResult vgxm_transfer_downscale(const VgxmTexture *src, uint32_t sx, uint32_t sy,
+                                   uint32_t sw, uint32_t sh,
+                                   VgxmTexture *dst, uint32_t dx, uint32_t dy, bool wait);
+
+/**
+ * Hardware-accelerated mipmap generation for linear uncompressed textures with mip_levels > 1
+ * using chained sceGxmTransferDownscale passes (zero CPU cost).
+ */
+VgxmResult vgxm_transfer_generate_mipmaps(VgxmTexture *tex);
+
+/** Block until all queued SceGxmTransfer operations finish. */
+VgxmResult vgxm_transfer_finish(void);
+
+/* =========================================================================
+ * Hardware Visibility / Occlusion Queries (SGX543MP4+ 4-Core Counters)
+ * ========================================================================= */
+
+/** Create a GPU-mapped occlusion query pool holding `count` 32-bit counters across all 4 GPU cores. */
+VgxmQueryPool *vgxm_query_pool_create(uint32_t count);
+
+/** Destroy a query pool (safely deferred until GPU frames retire). */
+void vgxm_query_pool_destroy(VgxmQueryPool *pool);
+
+/** Bind a query pool as the active visibility buffer (pass NULL to unbind). */
+VgxmResult vgxm_query_pool_bind(VgxmQueryPool *pool);
+
+/** Zero all counters in `pool` (call before starting a pass or after vgxm_wait_idle()). */
+void vgxm_query_pool_reset(VgxmQueryPool *pool);
+
+/** Zero a single query counter `index` across all 4 GPU core slices. */
+void vgxm_query_pool_reset_index(VgxmQueryPool *pool, uint32_t index);
+
+/** Enable hardware visibility counting for subsequent draws into slot `index`. */
+void vgxm_query_begin(uint32_t index, VgxmQueryOp op);
+
+/** Disable hardware visibility counting. */
+void vgxm_query_end(void);
+
+/**
+ * Sum the visibility counter across all 4 SGX543 cores for query `index`.
+ * Call after the frame/pass completes (e.g. after vgxm_wait_idle() or next frame).
+ */
+uint32_t vgxm_query_get_result(const VgxmQueryPool *pool, uint32_t index);
+
+/* =========================================================================
+ * Multi-Threaded Deferred Command Lists (SceGxmDeferredContext)
+ * ========================================================================= */
+
+/** Populate a VgxmDeferredDesc with balanced worker-thread defaults. */
+void vgxm_deferred_desc_defaults(VgxmDeferredDesc *desc);
+
+/** Create an independent deferred recording context usable on a worker thread (ARM Core 1/2). */
+VgxmDeferredContext *vgxm_deferred_create(const VgxmDeferredDesc *desc);
+
+/** Destroy a deferred recording context (safely deferred until in-flight frames finish). */
+void vgxm_deferred_destroy(VgxmDeferredContext *dctx);
+
+/**
+ * Begin recording a new command list on `dctx` (rotates its internal triple-buffered ring).
+ * Note: SceGxm deferred contexts do not inherit viewport/scissor from the main pass; call
+ * vgxm_dctx_set_viewport() and vgxm_dctx_set_scissor() before recording draw calls.
+ */
+VgxmResult vgxm_deferred_begin(VgxmDeferredContext *dctx);
+
+/** Finalize recording on `dctx` into `out_list` for replay on the main render thread. */
+VgxmResult vgxm_deferred_end(VgxmDeferredContext *dctx, VgxmCommandList *out_list);
+
+/** Replay a finalized command list inside an active vgxm_begin_pass() on the main thread. */
+VgxmResult vgxm_execute_command_list(const VgxmCommandList *list);
+
+/** Thread-local transient allocator backed by `dctx`'s triple-buffered LPDDR ring (lock-free). */
+void *vgxm_dctx_alloc_transient(VgxmDeferredContext *dctx, size_t bytes, size_t align);
+
+/** Deferred context recording commands (thread-safe per VgxmDeferredContext instance). */
+void  vgxm_dctx_bind_pipeline(VgxmDeferredContext *dctx, const VgxmPipeline *pipe);
+void  vgxm_dctx_set_cull(VgxmDeferredContext *dctx, VgxmCullMode cull);
+void  vgxm_dctx_set_depth_state(VgxmDeferredContext *dctx, bool depth_test, bool depth_write, VgxmDepthFunc func);
+void  vgxm_dctx_set_depth_bias(VgxmDeferredContext *dctx, int32_t factor, int32_t units);
+void  vgxm_dctx_set_stencil_state(VgxmDeferredContext *dctx, const VgxmStencilDesc *stencil);
+void  vgxm_dctx_set_stencil_ref(VgxmDeferredContext *dctx, uint8_t front_ref, uint8_t back_ref);
+void  vgxm_dctx_set_polygon_mode(VgxmDeferredContext *dctx, VgxmPolygonMode mode);
+void  vgxm_dctx_set_line_width(VgxmDeferredContext *dctx, uint32_t width);
+void  vgxm_dctx_set_viewport(VgxmDeferredContext *dctx, float x, float y, float w, float h, float zmin, float zmax);
+void  vgxm_dctx_set_scissor(VgxmDeferredContext *dctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void  vgxm_dctx_bind_vertex_stream(VgxmDeferredContext *dctx, uint32_t stream_index, const void *ptr);
+void  vgxm_dctx_bind_texture(VgxmDeferredContext *dctx, uint32_t unit, const VgxmTexture *tex);
+void  vgxm_dctx_bind_vertex_texture(VgxmDeferredContext *dctx, uint32_t unit, const VgxmTexture *tex);
+void  vgxm_dctx_bind_vertex_ubo(VgxmDeferredContext *dctx, uint32_t buffer_index, const void *gpu_ptr);
+void  vgxm_dctx_bind_fragment_ubo(VgxmDeferredContext *dctx, uint32_t buffer_index, const void *gpu_ptr);
+void *vgxm_dctx_reserve_vertex_uniforms(VgxmDeferredContext *dctx);
+void *vgxm_dctx_reserve_fragment_uniforms(VgxmDeferredContext *dctx);
+void  vgxm_dctx_draw_indexed(VgxmDeferredContext *dctx, VgxmPrimitive prim, VgxmIndexType index_type,
+                             const void *indices, uint32_t index_count);
+void  vgxm_dctx_draw_instanced(VgxmDeferredContext *dctx, VgxmPrimitive prim, VgxmIndexType index_type,
+                               const void *indices, uint32_t index_count, uint32_t instance_count);
+void  vgxm_dctx_draw(VgxmDeferredContext *dctx, VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count);
+SceGxmContext *vgxm_dctx_raw(VgxmDeferredContext *dctx);
 
 /* =========================================================================
  * Raw SceGxm Escape Hatch

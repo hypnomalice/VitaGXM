@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: MIT */
+float4 main(
+    float2 v_uv : TEXCOORD0,
+    uniform sampler2D u_tex : TEXUNIT0,
+    uniform float4 u_tint,
+    uniform float4 u_alpha_ref /* x = alpha cutout threshold */
+) : COLOR {
+    float4 c = tex2D(u_tex, v_uv) * u_tint;
+    if (c.a < u_alpha_ref.x) {
+        discard;
+    }
+    return c;
+}

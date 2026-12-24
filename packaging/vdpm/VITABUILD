@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+# VitaSDK vdpm package recipe for VitaGXM
+# Submit to https://github.com/vitasdk/packages or build locally with `vita-makepkg`.
+pkgname=vitagxm
+pkgver=1.5.0
+pkgrel=1
+url="https://github.com/hypnomalice/VitaGXM"
+source=("https://github.com/hypnomalice/VitaGXM/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "VitaGXM-${pkgver}"
+  cmake -S . -B build \
+    -DCMAKE_TOOLCHAIN_FILE="${VITASDK}/share/vita.toolchain.cmake" \
+    -DCMAKE_INSTALL_PREFIX="${VITASDK}/arm-vita-eabi" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DVITAGXM_ENABLE_RUNTIME_CG=OFF \
+    -DVITAGXM_BUILD_EXAMPLES=OFF
+  cmake --build build -j"$(nproc)"
+}
+
+package() {
+  cd "VitaGXM-${pkgver}"
+  DESTDIR="${pkgdir}" cmake --install build
+  install -Dm644 LICENSE "${pkgdir}/${VITASDK}/arm-vita-eabi/share/licenses/${pkgname}/LICENSE"
+}

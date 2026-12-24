@@ -3,6 +3,7 @@
 #include "vgxm_internal.h"
 #include "vgxm_builtin_shaders.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -247,10 +248,12 @@ void vgxm_2d_flush(void) {
     g_2d.quad_count = 0u;
 }
 
-void vgxm_2d_sprite(const VgxmTexture *tex,
-                    float x, float y, float w, float h,
-                    float u0, float v0, float u1, float v1,
-                    uint32_t abgr) {
+static void push_quad(const VgxmTexture *tex,
+                      float x0, float y0, float u0, float v0,
+                      float x1, float y1, float u1, float v1,
+                      float x2, float y2, float u2, float v2,
+                      float x3, float y3, float u3, float v3,
+                      uint32_t abgr) {
     if (!g_2d.in_batch) return;
     const VgxmTexture *t = tex ? tex : g_2d.white_tex;
     if ((t != g_2d.cur_tex && g_2d.quad_count > 0u) || g_2d.quad_count >= VGXM_2D_MAX_QUADS) {
@@ -259,15 +262,168 @@ void vgxm_2d_sprite(const VgxmTexture *tex,
     g_2d.cur_tex = t;
 
     Vgxm2DVert *v = &g_2d.verts[g_2d.quad_count * 4u];
-    v[0] = (Vgxm2DVert){ x,     y,     u0, v0, abgr };
-    v[1] = (Vgxm2DVert){ x + w, y,     u1, v0, abgr };
-    v[2] = (Vgxm2DVert){ x + w, y + h, u1, v1, abgr };
-    v[3] = (Vgxm2DVert){ x,     y + h, u0, v1, abgr };
+    v[0] = (Vgxm2DVert){ x0, y0, u0, v0, abgr };
+    v[1] = (Vgxm2DVert){ x1, y1, u1, v1, abgr };
+    v[2] = (Vgxm2DVert){ x2, y2, u2, v2, abgr };
+    v[3] = (Vgxm2DVert){ x3, y3, u3, v3, abgr };
     g_2d.quad_count++;
+}
+
+void vgxm_2d_sprite(const VgxmTexture *tex,
+                    float x, float y, float w, float h,
+                    float u0, float v0, float u1, float v1,
+                    uint32_t abgr) {
+    push_quad(tex,
+              x,     y,     u0, v0,
+              x + w, y,     u1, v0,
+              x + w, y + h, u1, v1,
+              x,     y + h, u0, v1,
+              abgr);
+}
+
+void vgxm_2d_sprite_ex(const VgxmTexture *tex,
+                       float x, float y, float w, float h,
+                       float u0, float v0, float u1, float v1,
+                       float origin_x, float origin_y, float angle_rad,
+                       uint32_t abgr) {
+    float c = cosf(angle_rad);
+    float s = sinf(angle_rad);
+    float lx0 = -origin_x;
+    float ly0 = -origin_y;
+    float lx1 = w - origin_x;
+    float ly1 = h - origin_y;
+
+    float x0 = x + lx0 * c - ly0 * s;
+    float y0 = y + lx0 * s + ly0 * c;
+    float x1 = x + lx1 * c - ly0 * s;
+    float y1 = y + lx1 * s + ly0 * c;
+    float x2 = x + lx1 * c - ly1 * s;
+    float y2 = y + lx1 * s + ly1 * c;
+    float x3 = x + lx0 * c - ly1 * s;
+    float y3 = y + lx0 * s + ly1 * c;
+
+    push_quad(tex, x0, y0, u0, v0, x1, y1, u1, v0, x2, y2, u1, v1, x3, y3, u0, v1, abgr);
+}
+
+void vgxm_2d_nineslice(const VgxmTexture *tex,
+                       float x, float y, float w, float h,
+                       float border_l, float border_t, float border_r, float border_b,
+                       uint32_t abgr) {
+    if (!g_2d.in_batch || !tex || w <= 0.0f || h <= 0.0f) return;
+    uint32_t tw = 0u, th = 0u;
+    vgxm_texture_size(tex, &tw, &th);
+    if (tw == 0u || th == 0u) return;
+
+    float bl = border_l, br = border_r, bt = border_t, bb = border_b;
+    if (bl + br > w) { float s = w / (bl + br); bl *= s; br *= s; }
+    if (bt + bb > h) { float s = h / (bt + bb); bt *= s; bb *= s; }
+
+    float xs[4] = { x, x + bl, x + w - br, x + w };
+    float ys[4] = { y, y + bt, y + h - bb, y + h };
+    float us[4] = { 0.0f, border_l / (float)tw, 1.0f - border_r / (float)tw, 1.0f };
+    float vs[4] = { 0.0f, border_t / (float)th, 1.0f - border_b / (float)th, 1.0f };
+
+    for (int row = 0; row < 3; ++row) {
+        float rh = ys[row + 1] - ys[row];
+        if (rh <= 0.0f) continue;
+        for (int col = 0; col < 3; ++col) {
+            float cw = xs[col + 1] - xs[col];
+            if (cw <= 0.0f) continue;
+            vgxm_2d_sprite(tex, xs[col], ys[row], cw, rh,
+                           us[col], vs[row], us[col + 1], vs[row + 1], abgr);
+        }
+    }
 }
 
 void vgxm_2d_rect(float x, float y, float w, float h, uint32_t abgr) {
     vgxm_2d_sprite(g_2d.white_tex, x, y, w, h, 0.0f, 0.0f, 1.0f, 1.0f, abgr);
+}
+
+void vgxm_2d_rect_outline(float x, float y, float w, float h, float thickness, uint32_t abgr) {
+    if (thickness <= 0.0f) thickness = 1.0f;
+    vgxm_2d_rect(x, y, w, thickness, abgr);
+    vgxm_2d_rect(x, y + h - thickness, w, thickness, abgr);
+    if (h > 2.0f * thickness) {
+        vgxm_2d_rect(x, y + thickness, thickness, h - 2.0f * thickness, abgr);
+        vgxm_2d_rect(x + w - thickness, y + thickness, thickness, h - 2.0f * thickness, abgr);
+    }
+}
+
+void vgxm_2d_line(float x0, float y0, float x1, float y1, float thickness, uint32_t abgr) {
+    if (!g_2d.in_batch) return;
+    if (thickness <= 0.0f) thickness = 1.0f;
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len < 1e-4f) {
+        vgxm_2d_rect(x0 - thickness * 0.5f, y0 - thickness * 0.5f, thickness, thickness, abgr);
+        return;
+    }
+    float nx = (-dy / len) * (thickness * 0.5f);
+    float ny = ( dx / len) * (thickness * 0.5f);
+    push_quad(g_2d.white_tex,
+              x0 + nx, y0 + ny, 0.0f, 0.0f,
+              x1 + nx, y1 + ny, 1.0f, 0.0f,
+              x1 - nx, y1 - ny, 1.0f, 1.0f,
+              x0 - nx, y0 - ny, 0.0f, 1.0f,
+              abgr);
+}
+
+void vgxm_2d_triangle(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t abgr) {
+    push_quad(g_2d.white_tex,
+              x0, y0, 0.0f, 0.0f,
+              x1, y1, 1.0f, 0.0f,
+              x2, y2, 1.0f, 1.0f,
+              x2, y2, 1.0f, 1.0f,
+              abgr);
+}
+
+void vgxm_2d_circle(float cx, float cy, float radius, uint32_t segments, uint32_t abgr) {
+    if (!g_2d.in_batch || radius <= 0.0f) return;
+    if (segments < 3u) segments = 24u;
+    const float step = 6.28318530718f / (float)segments;
+    for (uint32_t i = 0; i < segments; ++i) {
+        float a0 = step * (float)i;
+        float a1 = step * (float)(i + 1u);
+        vgxm_2d_triangle(cx, cy,
+                         cx + cosf(a0) * radius, cy + sinf(a0) * radius,
+                         cx + cosf(a1) * radius, cy + sinf(a1) * radius,
+                         abgr);
+    }
+}
+
+void vgxm_2d_circle_outline(float cx, float cy, float radius, float thickness, uint32_t segments, uint32_t abgr) {
+    if (!g_2d.in_batch || radius <= 0.0f) return;
+    if (segments < 3u) segments = 24u;
+    const float step = 6.28318530718f / (float)segments;
+    for (uint32_t i = 0; i < segments; ++i) {
+        float a0 = step * (float)i;
+        float a1 = step * (float)(i + 1u);
+        vgxm_2d_line(cx + cosf(a0) * radius, cy + sinf(a0) * radius,
+                     cx + cosf(a1) * radius, cy + sinf(a1) * radius,
+                     thickness, abgr);
+    }
+}
+
+void vgxm_2d_measure_text(float scale, const char *text, float *out_w, float *out_h) {
+    if (out_w) *out_w = 0.0f;
+    if (out_h) *out_h = 0.0f;
+    if (!text || !text[0]) return;
+    if (scale <= 0.0f) scale = 1.0f;
+    float max_w = 0.0f, cur_w = 0.0f;
+    uint32_t lines = 1u;
+    for (const char *p = text; *p; ++p) {
+        if (*p == '\n') {
+            if (cur_w > max_w) max_w = cur_w;
+            cur_w = 0.0f;
+            lines++;
+        } else {
+            cur_w += 6.0f * scale;
+        }
+    }
+    if (cur_w > max_w) max_w = cur_w;
+    if (out_w) *out_w = max_w + (max_w > 0.0f ? 2.0f * scale : 0.0f);
+    if (out_h) *out_h = (float)(lines - 1u) * 9.0f * scale + 8.0f * scale;
 }
 
 void vgxm_2d_text(float x, float y, float scale, uint32_t abgr, const char *text) {

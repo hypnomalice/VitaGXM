@@ -17,7 +17,7 @@ jobs:
       - name: Checkout VitaGXM
         uses: actions/checkout@v4
 
-      - name: Configure pure-MIT library + all 4 examples + validation
+      - name: Configure pure-MIT library + all 5 examples + validation
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -37,13 +37,30 @@ jobs:
           test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_debug.h"
           test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_math.h"
           test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_starter.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_texfile.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm_ttf.h"
+          test -f "$VITASDK/arm-vita-eabi/include/vitagxm/vitagxm.hpp"
           test -f "$VITASDK/arm-vita-eabi/lib/cmake/VitaGXM/VitaGXMConfig.cmake"
+          test -f "$VITASDK/arm-vita-eabi/lib/cmake/VitaGXM/bake_remote.py"
           test -f "$VITASDK/arm-vita-eabi/lib/pkgconfig/vitagxm.pc"
           test -f "$VITASDK/arm-vita-eabi/share/VitaGXM/vitagxm_starter.gxb"
           test -f build/examples/01_textured_cube/VitaGXM_Cube.vpk
           test -f build/examples/02_feature_stress/VitaGXM_Stress.vpk
           test -f build/examples/03_shadow_mapping/VitaGXM_Shadow.vpk
           test -f build/examples/04_2d_sprites/VitaGXM_2DSprites.vpk
+          test -f build/examples/05_video_yuv/VitaGXM_VideoYUV.vpk
+
+      - name: Compile-check C++17 RAII header and pure-MIT SDL2 2D backend
+        run: |
+          cat > /tmp/vgxm_cpp_check.cpp <<'EOF'
+          #include <vitagxm/vitagxm.hpp>
+          #include <vitagxm/vitagxm_texfile.h>
+          int check() { vgxm::Context c; vgxm::QueryPool q; vgxm::DeferredContext d; return c ? 1 : 0; }
+          EOF
+          "$VITASDK/bin/arm-vita-eabi-g++" -std=c++17 -O2 -Wall -Wextra -Werror \
+            -Iinclude -c /tmp/vgxm_cpp_check.cpp -o /tmp/vgxm_cpp_check.o
+          "$VITASDK/bin/arm-vita-eabi-gcc" -std=c11 -O2 -Wall -Wextra -Werror \
+            -Iinclude -c backends/sdl_render_vitagxm.c -o /tmp/sdl_render_vitagxm.o
 
       - name: Compile-check Dear ImGui pure-MIT backend (void* and uint64_t ImTextureID)
         run: |
@@ -85,7 +102,7 @@ jobs:
           if(USE_SUBDIR)
               add_subdirectory("${VITAGXM_SRC}" vitagxm_sub)
           else()
-              find_package(VitaGXM 1.4 REQUIRED)
+              find_package(VitaGXM 1.5 REQUIRED)
           endif()
           vitagxm_pack_shaders(
               OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test.gxb"

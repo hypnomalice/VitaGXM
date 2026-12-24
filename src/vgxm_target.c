@@ -115,7 +115,7 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
 
         SceGxmColorSurfaceType surf_type = desc->swizzled ? SCE_GXM_COLOR_SURFACE_SWIZZLED
                                                           : SCE_GXM_COLOR_SURFACE_LINEAR;
-        SceGxmOutputRegisterSize reg_sz = (t->color_format == VGXM_COLOR_RGBA16F)
+        SceGxmOutputRegisterSize reg_sz = (t->color_format == VGXM_COLOR_RGBA16F || desc->srgb)
                                               ? SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT
                                               : SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT;
         if (sceGxmColorSurfaceInit(&t->color_surface,
@@ -159,6 +159,11 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
         sceGxmTextureSetMagFilter(&t->color_tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
         sceGxmTextureSetUAddrMode(&t->color_tex.gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
         sceGxmTextureSetVAddrMode(&t->color_tex.gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
+
+        if (desc->srgb && (t->color_format == VGXM_COLOR_RGBA8 || t->color_format == VGXM_COLOR_RGB565)) {
+            sceGxmColorSurfaceSetGammaMode(&t->color_surface, SCE_GXM_COLOR_SURFACE_GAMMA_BGR);
+            sceGxmTextureSetGammaMode(&t->color_tex.gxm_tex, SCE_GXM_TEXTURE_GAMMA_BGR);
+        }
     }
 
     if (t->with_depth) {
