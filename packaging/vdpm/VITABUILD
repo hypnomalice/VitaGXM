@@ -6,21 +6,22 @@ pkgver=1.5.0
 pkgrel=1
 url="https://github.com/hypnomalice/VitaGXM"
 source=("https://github.com/hypnomalice/VitaGXM/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('2db1981341ee76300b5d150a64e14e04233fe6a267992eb1db647f49b2c61656')
 
 build() {
   cd "VitaGXM-${pkgver}"
-  cmake -S . -B build \
+  mkdir -p build && cd build
+  cmake .. \
     -DCMAKE_TOOLCHAIN_FILE="${VITASDK}/share/vita.toolchain.cmake" \
-    -DCMAKE_INSTALL_PREFIX="${VITASDK}/arm-vita-eabi" \
+    -DCMAKE_INSTALL_PREFIX="${prefix}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DVITAGXM_ENABLE_RUNTIME_CG=OFF \
     -DVITAGXM_BUILD_EXAMPLES=OFF
-  cmake --build build -j"$(nproc)"
+  make -j"$(nproc)"
 }
 
 package() {
-  cd "VitaGXM-${pkgver}"
-  DESTDIR="${pkgdir}" cmake --install build
-  install -Dm644 LICENSE "${pkgdir}/${VITASDK}/arm-vita-eabi/share/licenses/${pkgname}/LICENSE"
+  cd "VitaGXM-${pkgver}/build"
+  make DESTDIR="${pkgdir}" install
+  install -Dm644 ../LICENSE "${pkgdir}${prefix}/share/licenses/${pkgname}/LICENSE"
 }
