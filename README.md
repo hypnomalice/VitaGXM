@@ -107,7 +107,7 @@ include(FetchContent)
 FetchContent_Declare(
     VitaGXM
     GIT_REPOSITORY https://github.com/hypnomalice/VitaGXM.git
-    GIT_TAG        v1.5.0
+    GIT_TAG        v1.5.1
 )
 FetchContent_MakeAvailable(VitaGXM)
 

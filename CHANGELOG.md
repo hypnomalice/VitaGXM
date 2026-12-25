@@ -2,6 +2,11 @@
 
 All notable changes to **VitaGXM** are documented in this file.
 
+## [1.5.1] - 2026-12-25
+
+### Fixed
+- Removed exported `target_link_options(VitaGXM PUBLIC -Wl,--gc-sections)` from `CMakeLists.txt` so consuming applications choose their own linker flags (retains `-ffunction-sections -fdata-sections` on the static library objects).
+
 ## [1.5.0] - 2026-12-24 ("Native PowerVR Complete")
 
 ### Added

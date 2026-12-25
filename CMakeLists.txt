@@ -5,7 +5,7 @@ if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
-project(VitaGXM VERSION 1.5.0 LANGUAGES C)
+project(VitaGXM VERSION 1.5.1 LANGUAGES C)
 
 if(NOT VITA)
     message(FATAL_ERROR "VitaGXM requires the PS Vita (VitaSDK) toolchain")
@@ -55,8 +55,6 @@ target_compile_options(VitaGXM PRIVATE
     -ffunction-sections -fdata-sections
     -mcpu=cortex-a9 -mfpu=neon
 )
-
-target_link_options(VitaGXM PUBLIC -Wl,--gc-sections)
 
 target_link_libraries(VitaGXM PUBLIC
     SceGxm_stub
