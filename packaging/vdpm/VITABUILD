@@ -4,7 +4,11 @@
 pkgname=vitagxm
 pkgver=1.5.0
 pkgrel=1
+pkgdesc="Clean-room MIT-licensed native SceGxm 3D graphics library for PlayStation Vita"
+arch=('vita')
 url="https://github.com/hypnomalice/VitaGXM"
+license=('MIT')
+options=('staticlibs')
 source=("https://github.com/hypnomalice/VitaGXM/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('2db1981341ee76300b5d150a64e14e04233fe6a267992eb1db647f49b2c61656')
 
