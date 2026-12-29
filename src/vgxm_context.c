@@ -276,13 +276,13 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
     uint16_t *seq = (uint16_t *)g_vgxm.seq_indices.ptr;
     for (uint32_t i = 0; i < VGXM_SEQ_INDEX_COUNT; ++i) seq[i] = (uint16_t)i;
 
-    /* Built-in fullscreen clear quad geometry */
-    if (vgxm_pool_alloc(VGXM_MEM_CDRAM, 4u * 2u * sizeof(float), 16u, &g_vgxm.clear_quad_vbo) == VGXM_OK &&
-        vgxm_pool_alloc(VGXM_MEM_CDRAM, 6u * sizeof(uint16_t), 16u, &g_vgxm.clear_quad_ibo) == VGXM_OK) {
-        static const float quad_verts[8] = { -1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f, -1.0f,  1.0f };
-        static const uint16_t quad_idx[6] = { 0, 1, 2, 0, 2, 3 };
-        memcpy(g_vgxm.clear_quad_vbo.ptr, quad_verts, sizeof(quad_verts));
-        memcpy(g_vgxm.clear_quad_ibo.ptr, quad_idx, sizeof(quad_idx));
+    /* Built-in oversized single-triangle fullscreen clear geometry: (-1,-1), (3,-1), (-1,3) */
+    if (vgxm_pool_alloc(VGXM_MEM_CDRAM, 3u * 2u * sizeof(float), 16u, &g_vgxm.clear_quad_vbo) == VGXM_OK &&
+        vgxm_pool_alloc(VGXM_MEM_CDRAM, 3u * sizeof(uint16_t), 16u, &g_vgxm.clear_quad_ibo) == VGXM_OK) {
+        static const float tri_verts[6] = { -1.0f, -1.0f,  3.0f, -1.0f, -1.0f,  3.0f };
+        static const uint16_t tri_idx[3] = { 0, 1, 2 };
+        memcpy(g_vgxm.clear_quad_vbo.ptr, tri_verts, sizeof(tri_verts));
+        memcpy(g_vgxm.clear_quad_ibo.ptr, tri_idx, sizeof(tri_idx));
     }
 
     g_vgxm.fb_back = 0;

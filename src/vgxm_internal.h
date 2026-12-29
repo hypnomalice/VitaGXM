@@ -146,20 +146,30 @@ struct VgxmBank {
 };
 
 struct VgxmPipeline {
-    SceGxmVertexProgram   *vprog;
-    SceGxmFragmentProgram *fprog;
-    bool                   depth_test;
-    bool                   depth_write;
-    VgxmDepthFunc          depth_func;
-    VgxmCullMode           cull;
-    VgxmStencilDesc        stencil;
-    VgxmPolygonMode        polygon_mode;
-    int32_t                depth_bias_factor;
-    int32_t                depth_bias_units;
-    uint32_t               line_width;
-    uint16_t               stream_strides[VGXM_MAX_STREAMS];
-    SceGxmIndexSource      stream_index_source[VGXM_MAX_STREAMS];
-    uint32_t               stream_count;
+    SceGxmVertexProgram             *vprog;
+    SceGxmFragmentProgram           *fprog;
+    SceGxmPrecomputedVertexState     precomp_vs;
+    SceGxmPrecomputedFragmentState   precomp_fs;
+    VgxmAlloc                        precomp_vs_mem;
+    VgxmAlloc                        precomp_fs_mem;
+    bool                             precomp_vs_ready;
+    bool                             precomp_fs_ready;
+    bool                             precomp_vs_baked;
+    bool                             precomp_fs_baked;
+    bool                             vs_uses_dynamic_res;
+    bool                             fs_uses_dynamic_res;
+    bool                             depth_test;
+    bool                             depth_write;
+    VgxmDepthFunc                    depth_func;
+    VgxmCullMode                     cull;
+    VgxmStencilDesc                  stencil;
+    VgxmPolygonMode                  polygon_mode;
+    int32_t                          depth_bias_factor;
+    int32_t                          depth_bias_units;
+    uint32_t                         line_width;
+    uint16_t                         stream_strides[VGXM_MAX_STREAMS];
+    SceGxmIndexSource                stream_index_source[VGXM_MAX_STREAMS];
+    uint32_t                         stream_count;
 };
 
 /* Active pass state shadow cache to skip redundant SceGxm driver writes */
@@ -167,6 +177,10 @@ typedef struct {
     bool                  valid;
     SceGxmVertexProgram  *vprog;
     SceGxmFragmentProgram *fprog;
+    const VgxmPipeline   *precomp_vs_pipe;
+    const VgxmPipeline   *precomp_fs_pipe;
+    const VgxmPipeline   *raster_pipe;
+    bool                  raster_dirty;
     bool                  cull_valid;
     VgxmCullMode          cull;
     bool                  depth_valid;
@@ -312,6 +326,9 @@ bool                  vgxm_is_pow2(uint32_t v);
 
 /* Shared SceGxm state-shadowing helpers (used by main context & deferred contexts) */
 void vgxm_ctx_bind_pipeline(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline **bound_pipe, const VgxmPipeline *pipe, uint32_t *skips);
+void vgxm_ctx_bind_pipeline_precomputed(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline **bound_pipe, const VgxmPipeline *pipe, uint32_t *skips);
+void vgxm_ctx_ensure_dynamic_vs(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline *bound_pipe);
+void vgxm_ctx_ensure_dynamic_fs(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline *bound_pipe);
 void vgxm_ctx_set_cull(SceGxmContext *ctx, VgxmPassShadow *sh, VgxmCullMode cull, uint32_t *skips);
 void vgxm_ctx_set_depth_state(SceGxmContext *ctx, VgxmPassShadow *sh, bool depth_test, bool depth_write, VgxmDepthFunc func, uint32_t *skips);
 void vgxm_ctx_set_depth_bias(SceGxmContext *ctx, VgxmPassShadow *sh, int32_t factor, int32_t units, uint32_t *skips);

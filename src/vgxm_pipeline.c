@@ -188,6 +188,22 @@ void vgxm_pipeline_desc_defaults(VgxmPipelineDesc *desc) {
     desc->stencil.back               = desc->stencil.front;
 }
 
+static bool program_uses_dynamic_resources(const SceGxmProgram *prog) {
+    if (!prog) return true;
+    if (sceGxmProgramGetDefaultUniformBufferSize(prog) > 0u) return true;
+    uint32_t count = sceGxmProgramGetParameterCount(prog);
+    for (uint32_t i = 0; i < count; ++i) {
+        const SceGxmProgramParameter *p = sceGxmProgramGetParameter(prog, i);
+        if (!p) continue;
+        SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(p);
+        if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER ||
+            cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM_BUFFER) {
+            return true;
+        }
+    }
+    return false;
+}
+
 VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc) {
     if (!g_vgxm.initialized || !desc || !desc->vertex_shader || !desc->fragment_shader) {
         vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_pipeline_create", "missing vertex or fragment shader");
@@ -271,12 +287,38 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc) {
         pipe->stream_strides[i]      = desc->streams[i].stride;
         pipe->stream_index_source[i] = desc->streams[i].index_source;
     }
+
+    pipe->vs_uses_dynamic_res = program_uses_dynamic_resources(desc->vertex_shader->program);
+    pipe->fs_uses_dynamic_res = program_uses_dynamic_resources(desc->fragment_shader->program);
+
+    /* Cache SceGxmPrecomputedVertexState & SceGxmPrecomputedFragmentState for fast binding */
+    uint32_t vs_pre_sz = sceGxmGetPrecomputedVertexStateSize(pipe->vprog);
+    if (vs_pre_sz == 0u ||
+        vgxm_pool_alloc(VGXM_MEM_LPDDR, vs_pre_sz, 16u, &pipe->precomp_vs_mem) == VGXM_OK) {
+        if (sceGxmPrecomputedVertexStateInit(&pipe->precomp_vs, pipe->vprog, pipe->precomp_vs_mem.ptr) >= 0) {
+            pipe->precomp_vs_ready = true;
+        } else {
+            vgxm_pool_free(&pipe->precomp_vs_mem);
+        }
+    }
+
+    uint32_t fs_pre_sz = sceGxmGetPrecomputedFragmentStateSize(pipe->fprog);
+    if (fs_pre_sz == 0u ||
+        vgxm_pool_alloc(VGXM_MEM_LPDDR, fs_pre_sz, 16u, &pipe->precomp_fs_mem) == VGXM_OK) {
+        if (sceGxmPrecomputedFragmentStateInit(&pipe->precomp_fs, pipe->fprog, pipe->precomp_fs_mem.ptr) >= 0) {
+            pipe->precomp_fs_ready = true;
+        } else {
+            vgxm_pool_free(&pipe->precomp_fs_mem);
+        }
+    }
     return pipe;
 }
 
 static void pipeline_free_now(void *obj) {
     VgxmPipeline *pipe = (VgxmPipeline *)obj;
     if (!pipe) return;
+    vgxm_pool_free(&pipe->precomp_fs_mem);
+    vgxm_pool_free(&pipe->precomp_vs_mem);
     if (pipe->fprog && g_vgxm.patcher) sceGxmShaderPatcherReleaseFragmentProgram(g_vgxm.patcher, pipe->fprog);
     if (pipe->vprog && g_vgxm.patcher) sceGxmShaderPatcherReleaseVertexProgram(g_vgxm.patcher, pipe->vprog);
     free(pipe);
@@ -298,6 +340,7 @@ void vgxm_ctx_set_cull(SceGxmContext *ctx, VgxmPassShadow *sh, VgxmCullMode cull
     }
     sh->cull_valid = true;
     sh->cull = cull;
+    sh->raster_dirty = true;
     sceGxmSetCullMode(ctx, to_gxm_cull(cull));
 }
 
@@ -315,6 +358,7 @@ void vgxm_ctx_set_depth_state(SceGxmContext *ctx, VgxmPassShadow *sh,
     sh->depth_test  = depth_test;
     sh->depth_write = depth_write;
     sh->depth_func  = eff_fn;
+    sh->raster_dirty = true;
 
     SceGxmDepthFunc df = to_gxm_depth_func(eff_fn);
     SceGxmDepthWriteMode dw = depth_write ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED;
@@ -333,6 +377,7 @@ void vgxm_ctx_set_depth_bias(SceGxmContext *ctx, VgxmPassShadow *sh,
     sh->bias_valid  = true;
     sh->bias_factor = factor;
     sh->bias_units  = units;
+    sh->raster_dirty = true;
     sceGxmSetFrontDepthBias(ctx, factor, units);
     sceGxmSetBackDepthBias(ctx, factor, units);
 }
@@ -355,6 +400,7 @@ void vgxm_ctx_set_stencil_state(SceGxmContext *ctx, VgxmPassShadow *sh,
     }
     sh->stencil_valid = true;
     sh->stencil = req;
+    sh->raster_dirty = true;
 
     if (!req.enabled) {
         sceGxmSetFrontStencilFunc(ctx, SCE_GXM_STENCIL_FUNC_ALWAYS,
@@ -399,6 +445,7 @@ void vgxm_ctx_set_stencil_ref(SceGxmContext *ctx, VgxmPassShadow *sh,
     sh->stencil_ref_valid = true;
     sh->stencil_front_ref = front_ref;
     sh->stencil_back_ref  = back_ref;
+    sh->raster_dirty = true;
     if (sh->stencil_valid) {
         sh->stencil.front.ref = front_ref;
         sh->stencil.back.ref  = back_ref;
@@ -418,6 +465,7 @@ void vgxm_ctx_set_polygon_mode(SceGxmContext *ctx, VgxmPassShadow *sh,
     }
     sh->poly_valid = true;
     sh->poly_mode  = mode;
+    sh->raster_dirty = true;
     SceGxmPolygonMode pm = to_gxm_poly_mode(mode);
     sceGxmSetFrontPolygonMode(ctx, pm);
     sceGxmSetBackPolygonMode(ctx, pm);
@@ -432,33 +480,137 @@ void vgxm_ctx_set_line_width(SceGxmContext *ctx, VgxmPassShadow *sh,
     }
     sh->line_valid = true;
     sh->line_width = w;
+    sh->raster_dirty = true;
     sceGxmSetFrontPointLineWidth(ctx, w);
     sceGxmSetBackPointLineWidth(ctx, w);
 }
 
-void vgxm_ctx_bind_pipeline(SceGxmContext *ctx, VgxmPassShadow *sh,
-                            const VgxmPipeline **bound_pipe, const VgxmPipeline *pipe, uint32_t *skips) {
-    if (bound_pipe) *bound_pipe = pipe;
-
-    if (sh->vprog != pipe->vprog) {
-        sh->vprog = pipe->vprog;
-        sceGxmSetVertexProgram(ctx, pipe->vprog);
-    } else if (skips) {
-        (*skips)++;
+void vgxm_ctx_ensure_dynamic_vs(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline *bound_pipe) {
+    if (sh->precomp_vs_pipe && bound_pipe) {
+        sh->precomp_vs_pipe = NULL;
+        sh->vprog = bound_pipe->vprog;
+        memset(sh->vert_tex, 0, sizeof(sh->vert_tex));
+        memset(sh->vert_ubo, 0, sizeof(sh->vert_ubo));
+        sceGxmSetVertexProgram(ctx, bound_pipe->vprog);
     }
-    if (sh->fprog != pipe->fprog) {
-        sh->fprog = pipe->fprog;
-        sceGxmSetFragmentProgram(ctx, pipe->fprog);
-    } else if (skips) {
-        (*skips)++;
-    }
+}
 
+void vgxm_ctx_ensure_dynamic_fs(SceGxmContext *ctx, VgxmPassShadow *sh, const VgxmPipeline *bound_pipe) {
+    if (sh->precomp_fs_pipe && bound_pipe) {
+        sh->precomp_fs_pipe = NULL;
+        sh->fprog = bound_pipe->fprog;
+        memset(sh->frag_tex, 0, sizeof(sh->frag_tex));
+        memset(sh->frag_ubo, 0, sizeof(sh->frag_ubo));
+        sceGxmSetFragmentProgram(ctx, bound_pipe->fprog);
+    }
+}
+
+static void sync_pipeline_raster_state(SceGxmContext *ctx, VgxmPassShadow *sh,
+                                       const VgxmPipeline *pipe, uint32_t *skips) {
+    if (sh->raster_pipe == pipe && !sh->raster_dirty) {
+        if (skips) (*skips) += 6u;
+        return;
+    }
     vgxm_ctx_set_cull(ctx, sh, pipe->cull, skips);
     vgxm_ctx_set_depth_state(ctx, sh, pipe->depth_test, pipe->depth_write, pipe->depth_func, skips);
     vgxm_ctx_set_depth_bias(ctx, sh, pipe->depth_bias_factor, pipe->depth_bias_units, skips);
     vgxm_ctx_set_stencil_state(ctx, sh, &pipe->stencil, skips);
     vgxm_ctx_set_polygon_mode(ctx, sh, pipe->polygon_mode, skips);
     vgxm_ctx_set_line_width(ctx, sh, pipe->line_width, skips);
+    sh->raster_pipe = pipe;
+    sh->raster_dirty = false;
+}
+
+void vgxm_ctx_bind_pipeline(SceGxmContext *ctx, VgxmPassShadow *sh,
+                            const VgxmPipeline **bound_pipe, const VgxmPipeline *pipe, uint32_t *skips) {
+    if (bound_pipe) *bound_pipe = pipe;
+
+    bool use_pre_vs = pipe->precomp_vs_ready && (!pipe->vs_uses_dynamic_res || pipe->precomp_vs_baked);
+    if (use_pre_vs) {
+        if (sh->precomp_vs_pipe != pipe) {
+            sh->precomp_vs_pipe = pipe;
+            sh->vprog = NULL;
+            memset(sh->vert_tex, 0, sizeof(sh->vert_tex));
+            memset(sh->vert_ubo, 0, sizeof(sh->vert_ubo));
+            sceGxmSetPrecomputedVertexState(ctx, &pipe->precomp_vs);
+        } else if (skips) {
+            (*skips)++;
+        }
+    } else {
+        if (sh->precomp_vs_pipe != NULL || sh->vprog != pipe->vprog) {
+            sh->precomp_vs_pipe = NULL;
+            sh->vprog = pipe->vprog;
+            sceGxmSetVertexProgram(ctx, pipe->vprog);
+        } else if (skips) {
+            (*skips)++;
+        }
+    }
+
+    bool use_pre_fs = pipe->precomp_fs_ready && (!pipe->fs_uses_dynamic_res || pipe->precomp_fs_baked);
+    if (use_pre_fs) {
+        if (sh->precomp_fs_pipe != pipe) {
+            sh->precomp_fs_pipe = pipe;
+            sh->fprog = NULL;
+            memset(sh->frag_tex, 0, sizeof(sh->frag_tex));
+            memset(sh->frag_ubo, 0, sizeof(sh->frag_ubo));
+            sceGxmSetPrecomputedFragmentState(ctx, &pipe->precomp_fs);
+        } else if (skips) {
+            (*skips)++;
+        }
+    } else {
+        if (sh->precomp_fs_pipe != NULL || sh->fprog != pipe->fprog) {
+            sh->precomp_fs_pipe = NULL;
+            sh->fprog = pipe->fprog;
+            sceGxmSetFragmentProgram(ctx, pipe->fprog);
+        } else if (skips) {
+            (*skips)++;
+        }
+    }
+
+    sync_pipeline_raster_state(ctx, sh, pipe, skips);
+}
+
+void vgxm_ctx_bind_pipeline_precomputed(SceGxmContext *ctx, VgxmPassShadow *sh,
+                                        const VgxmPipeline **bound_pipe, const VgxmPipeline *pipe, uint32_t *skips) {
+    if (bound_pipe) *bound_pipe = pipe;
+
+    if (pipe->precomp_vs_ready) {
+        if (sh->precomp_vs_pipe != pipe) {
+            sh->precomp_vs_pipe = pipe;
+            sh->vprog = NULL;
+            memset(sh->vert_tex, 0, sizeof(sh->vert_tex));
+            memset(sh->vert_ubo, 0, sizeof(sh->vert_ubo));
+            sceGxmSetPrecomputedVertexState(ctx, &pipe->precomp_vs);
+        } else if (skips) {
+            (*skips)++;
+        }
+    } else if (sh->precomp_vs_pipe != NULL || sh->vprog != pipe->vprog) {
+        sh->precomp_vs_pipe = NULL;
+        sh->vprog = pipe->vprog;
+        sceGxmSetVertexProgram(ctx, pipe->vprog);
+    } else if (skips) {
+        (*skips)++;
+    }
+
+    if (pipe->precomp_fs_ready) {
+        if (sh->precomp_fs_pipe != pipe) {
+            sh->precomp_fs_pipe = pipe;
+            sh->fprog = NULL;
+            memset(sh->frag_tex, 0, sizeof(sh->frag_tex));
+            memset(sh->frag_ubo, 0, sizeof(sh->frag_ubo));
+            sceGxmSetPrecomputedFragmentState(ctx, &pipe->precomp_fs);
+        } else if (skips) {
+            (*skips)++;
+        }
+    } else if (sh->precomp_fs_pipe != NULL || sh->fprog != pipe->fprog) {
+        sh->precomp_fs_pipe = NULL;
+        sh->fprog = pipe->fprog;
+        sceGxmSetFragmentProgram(ctx, pipe->fprog);
+    } else if (skips) {
+        (*skips)++;
+    }
+
+    sync_pipeline_raster_state(ctx, sh, pipe, skips);
 }
 
 void vgxm_ctx_set_viewport(SceGxmContext *ctx, VgxmPassShadow *sh,
@@ -524,6 +676,7 @@ void vgxm_ctx_bind_vertex_stream(SceGxmContext *ctx, VgxmPassShadow *sh,
 void vgxm_ctx_bind_texture(SceGxmContext *ctx, VgxmPassShadow *sh,
                            uint32_t unit, const VgxmTexture *tex, uint32_t *skips) {
     if (unit >= VGXM_MAX_TEX_UNITS || !tex) return;
+    if (sh->precomp_fs_pipe) vgxm_ctx_ensure_dynamic_fs(ctx, sh, sh->precomp_fs_pipe);
     if (sh->frag_tex[unit] == tex) {
         if (skips) (*skips)++;
         return;
@@ -535,6 +688,7 @@ void vgxm_ctx_bind_texture(SceGxmContext *ctx, VgxmPassShadow *sh,
 void vgxm_ctx_bind_vertex_texture(SceGxmContext *ctx, VgxmPassShadow *sh,
                                   uint32_t unit, const VgxmTexture *tex, uint32_t *skips) {
     if (unit >= VGXM_MAX_TEX_UNITS || !tex) return;
+    if (sh->precomp_vs_pipe) vgxm_ctx_ensure_dynamic_vs(ctx, sh, sh->precomp_vs_pipe);
     if (sh->vert_tex[unit] == tex) {
         if (skips) (*skips)++;
         return;
@@ -546,6 +700,7 @@ void vgxm_ctx_bind_vertex_texture(SceGxmContext *ctx, VgxmPassShadow *sh,
 void vgxm_ctx_bind_vertex_ubo(SceGxmContext *ctx, VgxmPassShadow *sh,
                               uint32_t buffer_index, const void *gpu_ptr, uint32_t *skips) {
     if (buffer_index >= VGXM_MAX_UBO_SLOTS || !gpu_ptr) return;
+    if (sh->precomp_vs_pipe) vgxm_ctx_ensure_dynamic_vs(ctx, sh, sh->precomp_vs_pipe);
     if (sh->vert_ubo[buffer_index] == gpu_ptr) {
         if (skips) (*skips)++;
         return;
@@ -557,6 +712,7 @@ void vgxm_ctx_bind_vertex_ubo(SceGxmContext *ctx, VgxmPassShadow *sh,
 void vgxm_ctx_bind_fragment_ubo(SceGxmContext *ctx, VgxmPassShadow *sh,
                                 uint32_t buffer_index, const void *gpu_ptr, uint32_t *skips) {
     if (buffer_index >= VGXM_MAX_UBO_SLOTS || !gpu_ptr) return;
+    if (sh->precomp_fs_pipe) vgxm_ctx_ensure_dynamic_fs(ctx, sh, sh->precomp_fs_pipe);
     if (sh->frag_ubo[buffer_index] == gpu_ptr) {
         if (skips) (*skips)++;
         return;
@@ -608,6 +764,56 @@ void vgxm_bind_pipeline(const VgxmPipeline *pipe) {
     vgxm_ctx_bind_pipeline(g_vgxm.ctx, &g_vgxm.shadow, &g_vgxm.bound_pipe, pipe, &g_vgxm.stats.redundant_skips);
 }
 
+VgxmResult vgxm_pipeline_precomp_set_vertex_uniform_buf(VgxmPipeline *pipe, void *default_buf) {
+    if (!pipe || !pipe->precomp_vs_ready) return VGXM_ERR_INVALID_ARG;
+    sceGxmPrecomputedVertexStateSetDefaultUniformBuffer(&pipe->precomp_vs, default_buf);
+    pipe->precomp_vs_baked = true;
+    return VGXM_OK;
+}
+
+VgxmResult vgxm_pipeline_precomp_set_fragment_uniform_buf(VgxmPipeline *pipe, void *default_buf) {
+    if (!pipe || !pipe->precomp_fs_ready) return VGXM_ERR_INVALID_ARG;
+    sceGxmPrecomputedFragmentStateSetDefaultUniformBuffer(&pipe->precomp_fs, default_buf);
+    pipe->precomp_fs_baked = true;
+    return VGXM_OK;
+}
+
+VgxmResult vgxm_pipeline_precomp_set_texture(VgxmPipeline *pipe, uint32_t unit, const VgxmTexture *tex) {
+    if (!pipe || !pipe->precomp_fs_ready || !tex || unit >= VGXM_MAX_TEX_UNITS) return VGXM_ERR_INVALID_ARG;
+    if (sceGxmPrecomputedFragmentStateSetTexture(&pipe->precomp_fs, unit, &tex->gxm_tex) < 0) return VGXM_ERR_GXM;
+    pipe->precomp_fs_baked = true;
+    return VGXM_OK;
+}
+
+VgxmResult vgxm_pipeline_precomp_set_vertex_texture(VgxmPipeline *pipe, uint32_t unit, const VgxmTexture *tex) {
+    if (!pipe || !pipe->precomp_vs_ready || !tex || unit >= VGXM_MAX_TEX_UNITS) return VGXM_ERR_INVALID_ARG;
+    if (sceGxmPrecomputedVertexStateSetTexture(&pipe->precomp_vs, unit, &tex->gxm_tex) < 0) return VGXM_ERR_GXM;
+    pipe->precomp_vs_baked = true;
+    return VGXM_OK;
+}
+
+VgxmResult vgxm_pipeline_precomp_set_vertex_ubo(VgxmPipeline *pipe, uint32_t slot, const void *gpu_ptr) {
+    if (!pipe || !pipe->precomp_vs_ready || !gpu_ptr || slot >= VGXM_MAX_UBO_SLOTS) return VGXM_ERR_INVALID_ARG;
+    if (sceGxmPrecomputedVertexStateSetUniformBuffer(&pipe->precomp_vs, slot, gpu_ptr) < 0) return VGXM_ERR_GXM;
+    pipe->precomp_vs_baked = true;
+    return VGXM_OK;
+}
+
+VgxmResult vgxm_pipeline_precomp_set_fragment_ubo(VgxmPipeline *pipe, uint32_t slot, const void *gpu_ptr) {
+    if (!pipe || !pipe->precomp_fs_ready || !gpu_ptr || slot >= VGXM_MAX_UBO_SLOTS) return VGXM_ERR_INVALID_ARG;
+    if (sceGxmPrecomputedFragmentStateSetUniformBuffer(&pipe->precomp_fs, slot, gpu_ptr) < 0) return VGXM_ERR_GXM;
+    pipe->precomp_fs_baked = true;
+    return VGXM_OK;
+}
+
+void vgxm_bind_pipeline_precomputed(const VgxmPipeline *pipe) {
+    if (!g_vgxm.in_pass || !pipe) {
+        if (!g_vgxm.in_pass) vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_bind_pipeline_precomputed", "called outside active pass");
+        return;
+    }
+    vgxm_ctx_bind_pipeline_precomputed(g_vgxm.ctx, &g_vgxm.shadow, &g_vgxm.bound_pipe, pipe, &g_vgxm.stats.redundant_skips);
+}
+
 void vgxm_set_viewport(float x, float y, float w, float h, float zmin, float zmax) {
     if (!g_vgxm.in_pass) return;
     vgxm_ctx_set_viewport(g_vgxm.ctx, &g_vgxm.shadow, x, y, w, h, zmin, zmax, &g_vgxm.stats.redundant_skips);
@@ -654,6 +860,9 @@ void vgxm_bind_fragment_ubo(uint32_t buffer_index, const void *gpu_ptr) {
 
 void *vgxm_reserve_vertex_uniforms(void) {
     if (!g_vgxm.in_pass || !g_vgxm.bound_pipe) return NULL;
+    if (g_vgxm.shadow.precomp_vs_pipe) {
+        vgxm_ctx_ensure_dynamic_vs(g_vgxm.ctx, &g_vgxm.shadow, g_vgxm.bound_pipe);
+    }
     void *buf = NULL;
     if (sceGxmReserveVertexDefaultUniformBuffer(g_vgxm.ctx, &buf) < 0) return NULL;
     return buf;
@@ -661,6 +870,9 @@ void *vgxm_reserve_vertex_uniforms(void) {
 
 void *vgxm_reserve_fragment_uniforms(void) {
     if (!g_vgxm.in_pass || !g_vgxm.bound_pipe) return NULL;
+    if (g_vgxm.shadow.precomp_fs_pipe) {
+        vgxm_ctx_ensure_dynamic_fs(g_vgxm.ctx, &g_vgxm.shadow, g_vgxm.bound_pipe);
+    }
     void *buf = NULL;
     if (sceGxmReserveFragmentDefaultUniformBuffer(g_vgxm.ctx, &buf) < 0) return NULL;
     return buf;
@@ -883,7 +1095,7 @@ void vgxm_clear_draw(const VgxmClear *clear) {
     void *fu = vgxm_reserve_fragment_uniforms();
     vgxm_uniform_write_fast(fu, g_vgxm.clear_u_color, rgba, 4u);
 
-    vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, g_vgxm.clear_quad_ibo.ptr, 6u);
+    vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, g_vgxm.clear_quad_ibo.ptr, 3u);
 
     if (prev_pipe) {
         vgxm_bind_pipeline(prev_pipe);

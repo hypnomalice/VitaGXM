@@ -7,7 +7,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-#define VGXM_2D_MAX_QUADS 1024u
+#define VGXM_2D_MAX_QUADS  1024u
+#define VGXM_2D_BATCH_VERTS 1024u /* Direct transient batch capacity (256 quads / 341 tris = 20 KiB) */
 
 typedef struct {
     float    x, y;
@@ -16,18 +17,24 @@ typedef struct {
 } Vgxm2DVert;
 
 typedef struct {
-    bool                          initialized;
-    bool                          in_batch;
-    VgxmShader                   *vs;
-    VgxmShader                   *fs;
-    VgxmPipeline                 *pipe;
-    const SceGxmProgramParameter *u_inv_size;
-    VgxmTexture                  *white_tex;
-    VgxmTexture                  *font_tex;
-    const VgxmTexture            *cur_tex;
-    Vgxm2DVert                   *verts;
-    VgxmBuffer                   *ibo;
-    uint32_t                      quad_count;
+    bool               initialized;
+    bool               in_batch;
+    bool               batch_is_tris;
+    VgxmShader        *vs;
+    VgxmShader        *fs;
+    VgxmPipeline      *pipe;
+    VgxmUniform        u_inv_size;
+    VgxmTexture       *white_tex;
+    VgxmTexture       *font_tex;
+    const VgxmTexture *cur_tex;
+    VgxmBuffer        *ibo;
+    /* Direct-to-transient vertex stream (eliminates CPU staging buffer & memcpy double-copy) */
+    Vgxm2DVert        *vb_cur;
+    uint32_t           vb_cap_verts;
+    uint32_t           vert_count;
+    uint32_t           ring_slot;
+    size_t             ring_start_off;
+    size_t             ring_end_off;
 } Vgxm2DState;
 
 static Vgxm2DState g_2d;
@@ -168,7 +175,7 @@ VgxmResult vgxm_2d_init(void) {
     pd.msaa = g_vgxm.desc.msaa;
 
     g_2d.pipe = vgxm_pipeline_create(&pd);
-    g_2d.u_inv_size = vgxm_shader_param(g_2d.vs, "u_inv_size");
+    g_2d.u_inv_size = vgxm_shader_uniform(g_2d.vs, "u_inv_size");
 
     /* 4x4 solid white texture */
     uint32_t white[16];
@@ -185,14 +192,13 @@ VgxmResult vgxm_2d_init(void) {
     g_2d.white_tex = vgxm_texture_create(&wd);
     g_2d.font_tex = build_font_atlas();
 
-    g_2d.verts = (Vgxm2DVert *)malloc(VGXM_2D_MAX_QUADS * 4u * sizeof(Vgxm2DVert));
     VgxmBufferDesc ibd;
     memset(&ibd, 0, sizeof(ibd));
     ibd.size   = VGXM_2D_MAX_QUADS * 6u * sizeof(uint16_t);
     ibd.align  = 16u;
     ibd.domain = VGXM_MEM_CDRAM;
     g_2d.ibo   = vgxm_buffer_create(&ibd);
-    if (!g_2d.pipe || !g_2d.white_tex || !g_2d.font_tex || !g_2d.verts || !g_2d.ibo) {
+    if (!g_2d.pipe || !g_2d.white_tex || !g_2d.font_tex || !g_2d.ibo) {
         vgxm_2d_shutdown();
         return VGXM_ERR_OUT_OF_MEMORY;
     }
@@ -213,7 +219,6 @@ VgxmResult vgxm_2d_init(void) {
 }
 
 void vgxm_2d_shutdown(void) {
-    free(g_2d.verts);
     if (g_2d.ibo)       vgxm_buffer_destroy(g_2d.ibo);
     if (g_2d.font_tex)  vgxm_texture_destroy(g_2d.font_tex);
     if (g_2d.white_tex) vgxm_texture_destroy(g_2d.white_tex);
@@ -223,33 +228,83 @@ void vgxm_2d_shutdown(void) {
     memset(&g_2d, 0, sizeof(g_2d));
 }
 
+static bool ensure_2d_transient_vb(uint32_t min_verts) {
+    if (g_2d.vb_cur && g_2d.vert_count + min_verts <= g_2d.vb_cap_verts) {
+        return true;
+    }
+    if (g_2d.vert_count > 0u) {
+        vgxm_2d_flush();
+    }
+    uint32_t caps[3] = { VGXM_2D_BATCH_VERTS, 256u, 64u };
+    for (uint32_t i = 0; i < 3u; ++i) {
+        uint32_t cap = caps[i];
+        if (cap < min_verts) continue;
+        size_t req = (size_t)cap * sizeof(Vgxm2DVert);
+        size_t start_off = vgxm_align_up(g_vgxm.transient_offset, 16u);
+        VgxmGpuBlock *blk = &g_vgxm.transient_mem[g_vgxm.transient_slot];
+        if (start_off <= blk->size && req <= blk->size - start_off) {
+            void *ptr = vgxm_alloc_transient(req, 16u);
+            if (ptr) {
+                g_2d.vb_cur         = (Vgxm2DVert *)ptr;
+                g_2d.vb_cap_verts   = cap;
+                g_2d.vert_count     = 0u;
+                g_2d.ring_slot      = g_vgxm.transient_slot;
+                g_2d.ring_start_off = start_off;
+                g_2d.ring_end_off   = g_vgxm.transient_offset;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void vgxm_2d_begin(void) {
     if (!g_2d.initialized || !g_vgxm.in_pass) return;
     g_2d.in_batch = true;
-    g_2d.quad_count = 0u;
+    g_2d.batch_is_tris = false;
+    g_2d.vb_cur = NULL;
+    g_2d.vb_cap_verts = 0u;
+    g_2d.vert_count = 0u;
     g_2d.cur_tex = g_2d.white_tex;
 }
 
 void vgxm_2d_flush(void) {
-    if (!g_2d.in_batch || g_2d.quad_count == 0u || !g_vgxm.in_pass) return;
+    if (!g_2d.in_batch || !g_vgxm.in_pass) return;
+    if (g_2d.vert_count == 0u || !g_2d.vb_cur) {
+        if (g_2d.vb_cur &&
+            g_vgxm.transient_slot == g_2d.ring_slot &&
+            g_vgxm.transient_offset == g_2d.ring_end_off) {
+            g_vgxm.transient_offset = g_2d.ring_start_off;
+        }
+        g_2d.vb_cur = NULL;
+        g_2d.vb_cap_verts = 0u;
+        g_2d.vert_count = 0u;
+        return;
+    }
 
-    size_t vb_sz = (size_t)g_2d.quad_count * 4u * sizeof(Vgxm2DVert);
-    void *vb = vgxm_alloc_transient(vb_sz, 16u);
-    const void *ib = vgxm_buffer_ptr(g_2d.ibo);
-    if (vb && ib) {
-        memcpy(vb, g_2d.verts, vb_sz);
-
+    const void *ib = g_2d.batch_is_tris ? g_vgxm.seq_indices.ptr : vgxm_buffer_ptr(g_2d.ibo);
+    uint32_t index_count = g_2d.batch_is_tris ? g_2d.vert_count : ((g_2d.vert_count / 4u) * 6u);
+    if (ib && index_count > 0u) {
         vgxm_bind_pipeline(g_2d.pipe);
-        vgxm_bind_vertex_stream(0u, vb);
+        vgxm_bind_vertex_stream(0u, g_2d.vb_cur);
         vgxm_bind_texture(0u, g_2d.cur_tex ? g_2d.cur_tex : g_2d.white_tex);
 
         float inv_sz[2] = { 1.0f / (float)g_vgxm.pass_w, 1.0f / (float)g_vgxm.pass_h };
         void *vu = vgxm_reserve_vertex_uniforms();
-        vgxm_uniform_set_floats(vu, g_2d.u_inv_size, inv_sz, 2u);
+        vgxm_uniform_write_fast(vu, g_2d.u_inv_size, inv_sz, 2u);
 
-        vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, ib, g_2d.quad_count * 6u);
+        vgxm_draw_indexed(VGXM_PRIM_TRIANGLES, VGXM_INDEX_U16, ib, index_count);
     }
-    g_2d.quad_count = 0u;
+
+    /* Reclaim unused tail of direct transient chunk if no interleaved allocation occurred */
+    if (g_vgxm.transient_slot == g_2d.ring_slot &&
+        g_vgxm.transient_offset == g_2d.ring_end_off) {
+        size_t used = vgxm_align_up((size_t)g_2d.vert_count * sizeof(Vgxm2DVert), 16u);
+        g_vgxm.transient_offset = g_2d.ring_start_off + used;
+    }
+    g_2d.vb_cur = NULL;
+    g_2d.vb_cap_verts = 0u;
+    g_2d.vert_count = 0u;
 }
 
 static void push_quad(const VgxmTexture *tex,
@@ -260,17 +315,19 @@ static void push_quad(const VgxmTexture *tex,
                       uint32_t abgr) {
     if (!g_2d.in_batch) return;
     const VgxmTexture *t = tex ? tex : g_2d.white_tex;
-    if ((t != g_2d.cur_tex && g_2d.quad_count > 0u) || g_2d.quad_count >= VGXM_2D_MAX_QUADS) {
+    if ((g_2d.batch_is_tris || t != g_2d.cur_tex) && g_2d.vert_count > 0u) {
         vgxm_2d_flush();
     }
+    g_2d.batch_is_tris = false;
     g_2d.cur_tex = t;
+    if (!ensure_2d_transient_vb(4u)) return;
 
-    Vgxm2DVert *v = &g_2d.verts[g_2d.quad_count * 4u];
+    Vgxm2DVert *v = &g_2d.vb_cur[g_2d.vert_count];
     v[0] = (Vgxm2DVert){ x0, y0, u0, v0, abgr };
     v[1] = (Vgxm2DVert){ x1, y1, u1, v1, abgr };
     v[2] = (Vgxm2DVert){ x2, y2, u2, v2, abgr };
     v[3] = (Vgxm2DVert){ x3, y3, u3, v3, abgr };
-    g_2d.quad_count++;
+    g_2d.vert_count += 4u;
 }
 
 void vgxm_2d_sprite(const VgxmTexture *tex,
@@ -374,12 +431,19 @@ void vgxm_2d_line(float x0, float y0, float x1, float y1, float thickness, uint3
 }
 
 void vgxm_2d_triangle(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t abgr) {
-    push_quad(g_2d.white_tex,
-              x0, y0, 0.0f, 0.0f,
-              x1, y1, 1.0f, 0.0f,
-              x2, y2, 1.0f, 1.0f,
-              x2, y2, 1.0f, 1.0f,
-              abgr);
+    if (!g_2d.in_batch) return;
+    if ((!g_2d.batch_is_tris || g_2d.cur_tex != g_2d.white_tex) && g_2d.vert_count > 0u) {
+        vgxm_2d_flush();
+    }
+    g_2d.batch_is_tris = true;
+    g_2d.cur_tex = g_2d.white_tex;
+    if (!ensure_2d_transient_vb(3u)) return;
+
+    Vgxm2DVert *v = &g_2d.vb_cur[g_2d.vert_count];
+    v[0] = (Vgxm2DVert){ x0, y0, 0.0f, 0.0f, abgr };
+    v[1] = (Vgxm2DVert){ x1, y1, 1.0f, 0.0f, abgr };
+    v[2] = (Vgxm2DVert){ x2, y2, 1.0f, 1.0f, abgr };
+    g_2d.vert_count += 3u;
 }
 
 void vgxm_2d_circle(float cx, float cy, float radius, uint32_t segments, uint32_t abgr) {

@@ -291,6 +291,9 @@ void vgxm_dctx_bind_fragment_ubo(VgxmDeferredContext *dctx, uint32_t buffer_inde
 
 void *vgxm_dctx_reserve_vertex_uniforms(VgxmDeferredContext *dctx) {
     if (!dctx || !dctx->recording || !dctx->bound_pipe) return NULL;
+    if (dctx->shadow.precomp_vs_pipe) {
+        vgxm_ctx_ensure_dynamic_vs(dctx->ctx, &dctx->shadow, dctx->bound_pipe);
+    }
     void *buf = NULL;
     if (sceGxmReserveVertexDefaultUniformBuffer(dctx->ctx, &buf) < 0) return NULL;
     return buf;
@@ -298,6 +301,9 @@ void *vgxm_dctx_reserve_vertex_uniforms(VgxmDeferredContext *dctx) {
 
 void *vgxm_dctx_reserve_fragment_uniforms(VgxmDeferredContext *dctx) {
     if (!dctx || !dctx->recording || !dctx->bound_pipe) return NULL;
+    if (dctx->shadow.precomp_fs_pipe) {
+        vgxm_ctx_ensure_dynamic_fs(dctx->ctx, &dctx->shadow, dctx->bound_pipe);
+    }
     void *buf = NULL;
     if (sceGxmReserveFragmentDefaultUniformBuffer(dctx->ctx, &buf) < 0) return NULL;
     return buf;

@@ -290,8 +290,23 @@ VgxmPipeline *vgxm_pipeline_create(const VgxmPipelineDesc *desc);
 /** Destroy a pipeline (safely deferred). */
 void vgxm_pipeline_destroy(VgxmPipeline *pipe);
 
-/** Bind a pipeline (state-shadowed: only changed hardware registers are emitted). */
+/** Bind a pipeline (state-shadowed; uses SceGxmPrecomputed*State when no dynamic override conflicts). */
 void vgxm_bind_pipeline(const VgxmPipeline *pipe);
+
+/**
+ * Configure baked resources directly inside a pipeline's cached SceGxmPrecomputedVertexState /
+ * SceGxmPrecomputedFragmentState blocks. Once baked, vgxm_bind_pipeline() and
+ * vgxm_bind_pipeline_precomputed() bind the stage in a single precomputed driver call.
+ */
+VgxmResult vgxm_pipeline_precomp_set_vertex_uniform_buf(VgxmPipeline *pipe, void *default_buf);
+VgxmResult vgxm_pipeline_precomp_set_fragment_uniform_buf(VgxmPipeline *pipe, void *default_buf);
+VgxmResult vgxm_pipeline_precomp_set_texture(VgxmPipeline *pipe, uint32_t unit, const VgxmTexture *tex);
+VgxmResult vgxm_pipeline_precomp_set_vertex_texture(VgxmPipeline *pipe, uint32_t unit, const VgxmTexture *tex);
+VgxmResult vgxm_pipeline_precomp_set_vertex_ubo(VgxmPipeline *pipe, uint32_t slot, const void *gpu_ptr);
+VgxmResult vgxm_pipeline_precomp_set_fragment_ubo(VgxmPipeline *pipe, uint32_t slot, const void *gpu_ptr);
+
+/** Bind a pipeline directly using its cached SceGxmPrecomputedVertexState & SceGxmPrecomputedFragmentState. */
+void vgxm_bind_pipeline_precomputed(const VgxmPipeline *pipe);
 
 /** Invalidate VitaGXM's state shadow cache (call after mixing raw sceGxmSet* calls). */
 void vgxm_flush_state_cache(void);
@@ -456,6 +471,17 @@ VgxmResult vgxm_deferred_end(VgxmDeferredContext *dctx, VgxmCommandList *out_lis
 
 /** Replay a finalized command list inside an active vgxm_begin_pass() on the main thread. */
 VgxmResult vgxm_execute_command_list(const VgxmCommandList *list);
+
+/**
+ * Lightweight command list lifecycle wrappers over VgxmDeferredCtx / VgxmCmdList.
+ * A finalized VgxmCmdList remains reusable across frames until its parent VgxmDeferredCtx
+ * starts a new recording that wraps around the triple-buffered ring.
+ */
+VgxmResult vgxm_cmdlist_begin(VgxmDeferredCtx *dctx);
+VgxmResult vgxm_cmdlist_end(VgxmDeferredCtx *dctx, VgxmCmdList *out_list);
+VgxmResult vgxm_cmdlist_execute(const VgxmCmdList *list);
+void       vgxm_cmdlist_reset(VgxmCmdList *list);
+bool       vgxm_cmdlist_is_valid(const VgxmCmdList *list);
 
 /** Thread-local transient allocator backed by `dctx`'s triple-buffered LPDDR ring (lock-free). */
 void *vgxm_dctx_alloc_transient(VgxmDeferredContext *dctx, size_t bytes, size_t align);

@@ -27,12 +27,14 @@ typedef struct VgxmBank            VgxmBank;
 typedef struct VgxmPipeline        VgxmPipeline;
 typedef struct VgxmQueryPool       VgxmQueryPool;
 typedef struct VgxmDeferredContext VgxmDeferredContext;
+typedef VgxmDeferredContext        VgxmDeferredCtx;
 
 /** Opaque handle to a finalized GPU command list recorded on a VgxmDeferredContext. */
 typedef struct {
     SceGxmCommandList gxm_list;
     bool              valid;
 } VgxmCommandList;
+typedef VgxmCommandList VgxmCmdList;
 
 typedef enum {
     VGXM_QUERY_OP_INCREMENT = 0, /* Count passing samples/pixels across GPU cores */

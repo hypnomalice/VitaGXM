@@ -1,35 +1,35 @@
 /* SPDX-License-Identifier: MIT */
-float4 main(
-    float3 v_wnrm  : TEXCOORD0,
+half4 main(
+    half3  v_wnrm  : TEXCOORD0,
     float2 v_uv    : TEXCOORD1,
     float4 v_lclip : TEXCOORD2,
     uniform sampler2D u_tex        : TEXUNIT0,
     uniform sampler2D u_shadow_map : TEXUNIT1,
-    uniform float4 u_light_dir,
-    uniform float4 u_light_col,
-    uniform float4 u_ambient,
+    uniform half4  u_light_dir,
+    uniform half4  u_light_col,
+    uniform half4  u_ambient,
     uniform float4 u_shadow_params /* x = bias, y = inv_map_w, z = inv_map_h, w = shadow_strength */
 ) : COLOR {
-    float4 albedo = tex2D(u_tex, v_uv);
-    float3 N = normalize(v_wnrm);
-    float3 L = normalize(u_light_dir.xyz);
-    float ndl = max(dot(N, L), 0.0f);
+    half4 albedo = (half4)tex2D(u_tex, v_uv);
+    half3 N = normalize(v_wnrm);
+    half3 L = normalize(u_light_dir.xyz);
+    half ndl = max(dot(N, L), (half)0.0h);
 
     float3 proj = v_lclip.xyz / max(v_lclip.w, 0.0001f);
     float2 suv = float2(proj.x * 0.5f + 0.5f, 0.5f - proj.y * 0.5f);
     float z = proj.z - u_shadow_params.x;
 
-    float vis = 1.0f;
+    half vis = (half)1.0h;
     if (suv.x >= 0.0f && suv.x <= 1.0f && suv.y >= 0.0f && suv.y <= 1.0f && z <= 1.0f) {
         float2 texel = float2(u_shadow_params.y, u_shadow_params.z);
-        float s0 = (z <= tex2D(u_shadow_map, suv + float2(-texel.x, -texel.y)).x) ? 1.0f : 0.0f;
-        float s1 = (z <= tex2D(u_shadow_map, suv + float2( texel.x, -texel.y)).x) ? 1.0f : 0.0f;
-        float s2 = (z <= tex2D(u_shadow_map, suv + float2(-texel.x,  texel.y)).x) ? 1.0f : 0.0f;
-        float s3 = (z <= tex2D(u_shadow_map, suv + float2( texel.x,  texel.y)).x) ? 1.0f : 0.0f;
-        float pcf = (s0 + s1 + s2 + s3) * 0.25f;
-        vis = lerp(1.0f - u_shadow_params.w, 1.0f, pcf);
+        half s0 = (z <= tex2D(u_shadow_map, suv + float2(-texel.x, -texel.y)).x) ? (half)1.0h : (half)0.0h;
+        half s1 = (z <= tex2D(u_shadow_map, suv + float2( texel.x, -texel.y)).x) ? (half)1.0h : (half)0.0h;
+        half s2 = (z <= tex2D(u_shadow_map, suv + float2(-texel.x,  texel.y)).x) ? (half)1.0h : (half)0.0h;
+        half s3 = (z <= tex2D(u_shadow_map, suv + float2( texel.x,  texel.y)).x) ? (half)1.0h : (half)0.0h;
+        half pcf = (s0 + s1 + s2 + s3) * (half)0.25h;
+        vis = lerp((half)1.0h - (half)u_shadow_params.w, (half)1.0h, pcf);
     }
 
-    float3 lit = albedo.rgb * (u_ambient.rgb + u_light_col.rgb * ndl * vis);
-    return float4(lit, albedo.a);
+    half3 lit = albedo.rgb * (u_ambient.rgb + u_light_col.rgb * ndl * vis);
+    return half4(lit, albedo.a);
 }

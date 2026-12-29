@@ -29,6 +29,7 @@ add_library(VitaGXM STATIC
     src/vgxm_transfer.c
     src/vgxm_query.c
     src/vgxm_deferred.c
+    src/vgxm_cmdlist.c
     src/vgxm_2d.c
     src/vgxm_debug.c
     src/vgxm_intro.c
@@ -53,7 +54,8 @@ target_include_directories(VitaGXM
 target_compile_options(VitaGXM PRIVATE
     -Wall -Wextra -Wno-unused-parameter
     -ffunction-sections -fdata-sections
-    -mcpu=cortex-a9 -mfpu=neon
+    -mcpu=cortex-a9 -mtune=cortex-a9 -mfpu=neon
+    -fomit-frame-pointer -fno-math-errno -fno-trapping-math
 )
 
 target_link_libraries(VitaGXM PUBLIC

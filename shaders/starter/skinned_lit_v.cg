@@ -18,20 +18,28 @@ void main(
     int i2 = (int)a_bones.z;
     int i3 = (int)a_bones.w;
 
-    float4 p4 = float4(a_pos, 1.0f);
-    float4 n4 = float4(a_nrm, 0.0f);
+    /* Blend the 4 affine bone transforms into a single float3x4 skinning matrix */
+    float4x4 b0 = u_bones[i0];
+    float4x4 b1 = u_bones[i1];
+    float4x4 b2 = u_bones[i2];
+    float4x4 b3 = u_bones[i3];
 
-    float4 sp = mul(p4, u_bones[i0]) * a_weights.x
-              + mul(p4, u_bones[i1]) * a_weights.y
-              + mul(p4, u_bones[i2]) * a_weights.z
-              + mul(p4, u_bones[i3]) * a_weights.w;
-    float3 sn = mul(n4, u_bones[i0]).xyz * a_weights.x
-              + mul(n4, u_bones[i1]).xyz * a_weights.y
-              + mul(n4, u_bones[i2]).xyz * a_weights.z
-              + mul(n4, u_bones[i3]).xyz * a_weights.w;
+    float3 r0 = b0[0].xyz * a_weights.x + b1[0].xyz * a_weights.y + b2[0].xyz * a_weights.z + b3[0].xyz * a_weights.w;
+    float3 r1 = b0[1].xyz * a_weights.x + b1[1].xyz * a_weights.y + b2[1].xyz * a_weights.z + b3[1].xyz * a_weights.w;
+    float3 r2 = b0[2].xyz * a_weights.x + b1[2].xyz * a_weights.y + b2[2].xyz * a_weights.z + b3[2].xyz * a_weights.w;
+    float3 r3 = b0[3].xyz * a_weights.x + b1[3].xyz * a_weights.y + b2[3].xyz * a_weights.z + b3[3].xyz * a_weights.w;
 
-    o_pos  = mul(float4(sp.xyz, 1.0f), u_mvp);
-    o_wpos = mul(float4(sp.xyz, 1.0f), u_model).xyz;
+    float3x4 skin = float3x4(
+        r0.x, r1.x, r2.x, r3.x,
+        r0.y, r1.y, r2.y, r3.y,
+        r0.z, r1.z, r2.z, r3.z
+    );
+
+    float3 sp = mul(skin, float4(a_pos, 1.0f));
+    float3 sn = mul((float3x3)skin, a_nrm);
+
+    o_pos  = mul(float4(sp, 1.0f), u_mvp);
+    o_wpos = mul(float4(sp, 1.0f), u_model).xyz;
     o_wnrm = mul(float4(sn, 0.0f), u_model).xyz;
     o_uv   = a_uv;
 }

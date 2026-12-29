@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-float4 main(
-    float4 v_col : COLOR
+fixed4 main(
+    fixed4 v_col : COLOR
 ) : COLOR {
     return v_col;
 }

@@ -1,4 +1,4 @@
 /* SPDX-License-Identifier: MIT */
-float4 main(uniform float4 u_color) : COLOR {
+half4 main(uniform half4 u_color) : COLOR {
     return u_color;
 }

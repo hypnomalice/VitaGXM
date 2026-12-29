@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-float4 main(
-    float3 v_dir : TEXCOORD0,
+half4 main(
+    half3 v_dir : TEXCOORD0,
     uniform samplerCUBE u_cube : TEXUNIT0,
-    uniform float4 u_tint
+    uniform half4 u_tint
 ) : COLOR {
-    return texCUBE(u_cube, normalize(v_dir)) * u_tint;
+    /* Hardware cubemap lookup projects by major axis automatically; no normalize() needed */
+    return (half4)texCUBE(u_cube, v_dir) * u_tint;
 }
