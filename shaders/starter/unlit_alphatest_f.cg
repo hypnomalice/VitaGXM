@@ -2,12 +2,12 @@
 fixed4 main(
     float2 v_uv : TEXCOORD0,
     uniform sampler2D u_tex : TEXUNIT0,
-    uniform fixed4 u_tint,
-    uniform fixed4 u_alpha_ref /* x = alpha cutout threshold */
+    uniform half4 u_tint,
+    uniform half4 u_alpha_ref /* x = alpha cutout threshold */
 ) : COLOR {
-    fixed4 c = (fixed4)tex2D(u_tex, v_uv) * u_tint;
+    half4 c = (half4)tex2D(u_tex, v_uv) * u_tint;
     if (c.a < u_alpha_ref.x) {
         discard;
     }
-    return c;
+    return (fixed4)c;
 }

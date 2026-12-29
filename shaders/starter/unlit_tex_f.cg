@@ -2,7 +2,7 @@
 fixed4 main(
     float2 v_uv : TEXCOORD0,
     uniform sampler2D u_tex : TEXUNIT0,
-    uniform fixed4 u_tint
+    uniform half4 u_tint
 ) : COLOR {
-    return (fixed4)tex2D(u_tex, v_uv) * u_tint;
+    return (fixed4)((half4)tex2D(u_tex, v_uv) * u_tint);
 }
