@@ -70,8 +70,10 @@ if(VITAGXM_VALIDATION)
     target_compile_definitions(VitaGXM PUBLIC VITAGXM_ENABLE_VALIDATION=1)
 endif()
 
+set(VITAGXM_PC_EXTRA_LIBS "")
 if(VITAGXM_ENABLE_RUNTIME_CG)
     target_compile_definitions(VitaGXM PUBLIC VITAGXM_HAS_RUNTIME_CG=1)
+    set(VITAGXM_PC_EXTRA_LIBS " -lvitashark -lSceShaccCgExt -lSceShaccCg_stub -ltaihen_stub")
     if(VITAGXM_VITASHARK_PREFIX)
         target_include_directories(VitaGXM PRIVATE "${VITAGXM_VITASHARK_PREFIX}/include")
         target_link_libraries(VitaGXM PUBLIC

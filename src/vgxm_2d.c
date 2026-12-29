@@ -26,7 +26,7 @@ typedef struct {
     VgxmTexture                  *font_tex;
     const VgxmTexture            *cur_tex;
     Vgxm2DVert                   *verts;
-    uint16_t                     *indices;
+    VgxmBuffer                   *ibo;
     uint32_t                      quad_count;
 } Vgxm2DState;
 
@@ -186,20 +186,26 @@ VgxmResult vgxm_2d_init(void) {
     g_2d.font_tex = build_font_atlas();
 
     g_2d.verts = (Vgxm2DVert *)malloc(VGXM_2D_MAX_QUADS * 4u * sizeof(Vgxm2DVert));
-    g_2d.indices = (uint16_t *)malloc(VGXM_2D_MAX_QUADS * 6u * sizeof(uint16_t));
-    if (!g_2d.pipe || !g_2d.white_tex || !g_2d.font_tex || !g_2d.verts || !g_2d.indices) {
+    VgxmBufferDesc ibd;
+    memset(&ibd, 0, sizeof(ibd));
+    ibd.size   = VGXM_2D_MAX_QUADS * 6u * sizeof(uint16_t);
+    ibd.align  = 16u;
+    ibd.domain = VGXM_MEM_CDRAM;
+    g_2d.ibo   = vgxm_buffer_create(&ibd);
+    if (!g_2d.pipe || !g_2d.white_tex || !g_2d.font_tex || !g_2d.verts || !g_2d.ibo) {
         vgxm_2d_shutdown();
         return VGXM_ERR_OUT_OF_MEMORY;
     }
 
+    uint16_t *idx = (uint16_t *)vgxm_buffer_ptr(g_2d.ibo);
     for (uint32_t i = 0; i < VGXM_2D_MAX_QUADS; ++i) {
         uint16_t v = (uint16_t)(i * 4u);
-        g_2d.indices[i * 6u + 0u] = (uint16_t)(v + 0u);
-        g_2d.indices[i * 6u + 1u] = (uint16_t)(v + 1u);
-        g_2d.indices[i * 6u + 2u] = (uint16_t)(v + 2u);
-        g_2d.indices[i * 6u + 3u] = (uint16_t)(v + 0u);
-        g_2d.indices[i * 6u + 4u] = (uint16_t)(v + 2u);
-        g_2d.indices[i * 6u + 5u] = (uint16_t)(v + 3u);
+        idx[i * 6u + 0u] = (uint16_t)(v + 0u);
+        idx[i * 6u + 1u] = (uint16_t)(v + 1u);
+        idx[i * 6u + 2u] = (uint16_t)(v + 2u);
+        idx[i * 6u + 3u] = (uint16_t)(v + 0u);
+        idx[i * 6u + 4u] = (uint16_t)(v + 2u);
+        idx[i * 6u + 5u] = (uint16_t)(v + 3u);
     }
 
     g_2d.initialized = true;
@@ -208,7 +214,7 @@ VgxmResult vgxm_2d_init(void) {
 
 void vgxm_2d_shutdown(void) {
     free(g_2d.verts);
-    free(g_2d.indices);
+    if (g_2d.ibo)       vgxm_buffer_destroy(g_2d.ibo);
     if (g_2d.font_tex)  vgxm_texture_destroy(g_2d.font_tex);
     if (g_2d.white_tex) vgxm_texture_destroy(g_2d.white_tex);
     if (g_2d.pipe)      vgxm_pipeline_destroy(g_2d.pipe);
@@ -228,12 +234,10 @@ void vgxm_2d_flush(void) {
     if (!g_2d.in_batch || g_2d.quad_count == 0u || !g_vgxm.in_pass) return;
 
     size_t vb_sz = (size_t)g_2d.quad_count * 4u * sizeof(Vgxm2DVert);
-    size_t ib_sz = (size_t)g_2d.quad_count * 6u * sizeof(uint16_t);
     void *vb = vgxm_alloc_transient(vb_sz, 16u);
-    void *ib = vgxm_alloc_transient(ib_sz, 16u);
+    const void *ib = vgxm_buffer_ptr(g_2d.ibo);
     if (vb && ib) {
         memcpy(vb, g_2d.verts, vb_sz);
-        memcpy(ib, g_2d.indices, ib_sz);
 
         vgxm_bind_pipeline(g_2d.pipe);
         vgxm_bind_vertex_stream(0u, vb);
@@ -382,13 +386,22 @@ void vgxm_2d_circle(float cx, float cy, float radius, uint32_t segments, uint32_
     if (!g_2d.in_batch || radius <= 0.0f) return;
     if (segments < 3u) segments = 24u;
     const float step = 6.28318530718f / (float)segments;
+    const float cs = cosf(step);
+    const float sn = sinf(step);
+    float rx = radius;
+    float ry = 0.0f;
     for (uint32_t i = 0; i < segments; ++i) {
-        float a0 = step * (float)i;
-        float a1 = step * (float)(i + 1u);
-        vgxm_2d_triangle(cx, cy,
-                         cx + cosf(a0) * radius, cy + sinf(a0) * radius,
-                         cx + cosf(a1) * radius, cy + sinf(a1) * radius,
-                         abgr);
+        float nx, ny;
+        if (i + 1u == segments) {
+            nx = radius;
+            ny = 0.0f;
+        } else {
+            nx = rx * cs - ry * sn;
+            ny = rx * sn + ry * cs;
+        }
+        vgxm_2d_triangle(cx, cy, cx + rx, cy + ry, cx + nx, cy + ny, abgr);
+        rx = nx;
+        ry = ny;
     }
 }
 
@@ -396,12 +409,22 @@ void vgxm_2d_circle_outline(float cx, float cy, float radius, float thickness, u
     if (!g_2d.in_batch || radius <= 0.0f) return;
     if (segments < 3u) segments = 24u;
     const float step = 6.28318530718f / (float)segments;
+    const float cs = cosf(step);
+    const float sn = sinf(step);
+    float rx = radius;
+    float ry = 0.0f;
     for (uint32_t i = 0; i < segments; ++i) {
-        float a0 = step * (float)i;
-        float a1 = step * (float)(i + 1u);
-        vgxm_2d_line(cx + cosf(a0) * radius, cy + sinf(a0) * radius,
-                     cx + cosf(a1) * radius, cy + sinf(a1) * radius,
-                     thickness, abgr);
+        float nx, ny;
+        if (i + 1u == segments) {
+            nx = radius;
+            ny = 0.0f;
+        } else {
+            nx = rx * cs - ry * sn;
+            ny = rx * sn + ry * cs;
+        }
+        vgxm_2d_line(cx + rx, cy + ry, cx + nx, cy + ny, thickness, abgr);
+        rx = nx;
+        ry = ny;
     }
 }
 

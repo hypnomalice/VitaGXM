@@ -8,6 +8,9 @@ static bool to_transfer_fmt(VgxmTextureFormat fmt, SceGxmTransferFormat *out_fmt
         *out_bpp = 4u;
         return true;
     case VGXM_TEX_RGB565:
+        /* SceGxmTransfer only exposes U5U6U5_BGR (no U5U6U5_RGB enum exists in SGX543/VitaSDK).
+         * Same-format RGB565<->RGB565 copy/downscale/fill preserves the 5-6-5 channel positions;
+         * cross-format conversions involving VGXM_TEX_RGB565 are rejected below to avoid R/B swap. */
         *out_fmt = SCE_GXM_TRANSFER_FORMAT_U5U6U5_BGR;
         *out_bpp = 2u;
         return true;
@@ -44,7 +47,9 @@ static SceGxmTransferColorKeyMode to_transfer_ck(VgxmColorKeyMode m) {
 VgxmResult vgxm_transfer_fill(VgxmTexture *dst, uint32_t x, uint32_t y,
                               uint32_t w, uint32_t h, uint32_t abgr, bool wait) {
     if (!g_vgxm.initialized) return VGXM_ERR_NOT_INIT;
-    if (!dst || w == 0u || h == 0u || x + w > dst->width || y + h > dst->height) {
+    if (!dst || w == 0u || h == 0u ||
+        w > dst->width || h > dst->height ||
+        x > dst->width - w || y > dst->height - h) {
         vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_transfer_fill", "invalid destination or rect out of bounds");
         return VGXM_ERR_INVALID_ARG;
     }
@@ -82,10 +87,19 @@ VgxmResult vgxm_transfer_copy_colorkey(const VgxmTexture *src, uint32_t sx, uint
                                        VgxmColorKeyMode key_mode, bool wait) {
     if (!g_vgxm.initialized) return VGXM_ERR_NOT_INIT;
     if (!src || !dst || w == 0u || h == 0u ||
-        sx + w > src->width || sy + h > src->height ||
-        dx + w > dst->width || dy + h > dst->height) {
+        w > src->width || h > src->height ||
+        sx > src->width - w || sy > src->height - h ||
+        w > dst->width || h > dst->height ||
+        dx > dst->width - w || dy > dst->height - h) {
         vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_transfer_copy", "invalid texture or rect out of bounds");
         return VGXM_ERR_INVALID_ARG;
+    }
+
+    if (src->format != dst->format &&
+        (src->format == VGXM_TEX_RGB565 || dst->format == VGXM_TEX_RGB565)) {
+        vgxm_report_error(VGXM_ERR_UNSUPPORTED, "vgxm_transfer_copy",
+                          "SceGxmTransfer lacks U5U6U5_RGB; cross-format RGB565 conversion is unsupported");
+        return VGXM_ERR_UNSUPPORTED;
     }
 
     SceGxmTransferFormat src_fmt, dst_fmt;
@@ -139,11 +153,19 @@ VgxmResult vgxm_transfer_downscale(const VgxmTexture *src, uint32_t sx, uint32_t
                                    VgxmTexture *dst, uint32_t dx, uint32_t dy, bool wait) {
     if (!g_vgxm.initialized) return VGXM_ERR_NOT_INIT;
     if (!src || !dst || sw < 2u || sh < 2u || (sw & 1u) != 0u || (sh & 1u) != 0u ||
-        sx + sw > src->width || sy + sh > src->height ||
-        dx + (sw >> 1) > dst->width || dy + (sh >> 1) > dst->height) {
+        sw > src->width || sh > src->height ||
+        sx > src->width - sw || sy > src->height - sh ||
+        (sw >> 1) > dst->width || (sh >> 1) > dst->height ||
+        dx > dst->width - (sw >> 1) || dy > dst->height - (sh >> 1)) {
         vgxm_report_error(VGXM_ERR_INVALID_ARG, "vgxm_transfer_downscale",
                           "requires even source size >= 2 and valid destination bounds");
         return VGXM_ERR_INVALID_ARG;
+    }
+    if (src->format != dst->format &&
+        (src->format == VGXM_TEX_RGB565 || dst->format == VGXM_TEX_RGB565)) {
+        vgxm_report_error(VGXM_ERR_UNSUPPORTED, "vgxm_transfer_downscale",
+                          "SceGxmTransfer lacks U5U6U5_RGB; cross-format RGB565 downscale is unsupported");
+        return VGXM_ERR_UNSUPPORTED;
     }
     if (src->swizzled || dst->swizzled) {
         vgxm_report_error(VGXM_ERR_UNSUPPORTED, "vgxm_transfer_downscale",

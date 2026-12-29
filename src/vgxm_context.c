@@ -123,6 +123,7 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
     init_params.parameterBufferSize = d.param_buffer_bytes;
 
     if (sceGxmInitialize(&init_params) < 0) return VGXM_ERR_GXM;
+    g_vgxm.gxm_hw_initialized = true;
 
     /* Allocate SceGxm ring buffers */
     if (vgxm_block_alloc(&g_vgxm.vdm_ring, d.vdm_ring_bytes, VGXM_BLOCK_LPDDR, SCE_GXM_MEMORY_ATTRIB_READ) != VGXM_OK ||
@@ -381,7 +382,7 @@ void vgxm_shutdown(void) {
     vgxm_block_free(&g_vgxm.fragment_ring);
     vgxm_block_free(&g_vgxm.fragment_usse_ring);
 
-    if (g_vgxm.initialized) {
+    if (g_vgxm.gxm_hw_initialized) {
         sceGxmTerminate();
     }
     memset(&g_vgxm, 0, sizeof(g_vgxm));

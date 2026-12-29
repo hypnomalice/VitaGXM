@@ -89,9 +89,8 @@ static uint8_t to_gxm_color_mask(uint8_t mask) {
 static bool stencil_equal(const VgxmStencilDesc *a, const VgxmStencilDesc *b) {
     if (a->enabled != b->enabled) return false;
     if (!a->enabled) return true;
-    return a->two_sided == b->two_sided &&
-           memcmp(&a->front, &b->front, sizeof(VgxmStencilSide)) == 0 &&
-           (!a->two_sided || memcmp(&a->back, &b->back, sizeof(VgxmStencilSide)) == 0);
+    return memcmp(&a->front, &b->front, sizeof(VgxmStencilSide)) == 0 &&
+           memcmp(&a->back, &b->back, sizeof(VgxmStencilSide)) == 0;
 }
 
 SceGxmBlendInfo vgxm_make_blend_info(SceGxmBlendFunc color_func,
@@ -343,6 +342,9 @@ void vgxm_ctx_set_stencil_state(SceGxmContext *ctx, VgxmPassShadow *sh,
     VgxmStencilDesc req;
     if (stencil && stencil->enabled) {
         req = *stencil;
+        if (!req.two_sided) {
+            req.back = req.front;
+        }
     } else {
         memset(&req, 0, sizeof(req));
         req.enabled = false;
@@ -364,7 +366,7 @@ void vgxm_ctx_set_stencil_state(SceGxmContext *ctx, VgxmPassShadow *sh,
         return;
     }
     const VgxmStencilSide *f = &req.front;
-    const VgxmStencilSide *b = req.two_sided ? &req.back : &req.front;
+    const VgxmStencilSide *b = &req.back;
     sceGxmSetFrontStencilFunc(ctx,
                               to_gxm_stencil_func(f->func),
                               to_gxm_stencil_op(f->fail_op),
@@ -381,18 +383,29 @@ void vgxm_ctx_set_stencil_state(SceGxmContext *ctx, VgxmPassShadow *sh,
                              b->compare_mask,
                              b->write_mask);
     sceGxmSetBackStencilRef(ctx, b->ref);
+    sh->stencil_ref_valid = true;
+    sh->stencil_front_ref = f->ref;
+    sh->stencil_back_ref  = b->ref;
 }
 
 void vgxm_ctx_set_stencil_ref(SceGxmContext *ctx, VgxmPassShadow *sh,
                               uint8_t front_ref, uint8_t back_ref, uint32_t *skips) {
-    if (sh->stencil_valid &&
-        sh->stencil.front.ref == front_ref &&
-        sh->stencil.back.ref == back_ref) {
+    if (sh->stencil_ref_valid &&
+        sh->stencil_front_ref == front_ref &&
+        sh->stencil_back_ref == back_ref) {
         if (skips) (*skips)++;
         return;
     }
-    sh->stencil.front.ref = front_ref;
-    sh->stencil.back.ref  = back_ref;
+    sh->stencil_ref_valid = true;
+    sh->stencil_front_ref = front_ref;
+    sh->stencil_back_ref  = back_ref;
+    if (sh->stencil_valid) {
+        sh->stencil.front.ref = front_ref;
+        sh->stencil.back.ref  = back_ref;
+        if (front_ref != back_ref) {
+            sh->stencil.two_sided = true;
+        }
+    }
     sceGxmSetFrontStencilRef(ctx, front_ref);
     sceGxmSetBackStencilRef(ctx, back_ref);
 }
@@ -473,7 +486,17 @@ void vgxm_ctx_set_viewport(SceGxmContext *ctx, VgxmPassShadow *sh,
 
 void vgxm_ctx_set_scissor(SceGxmContext *ctx, VgxmPassShadow *sh,
                           uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t *skips) {
-    if (w == 0u || h == 0u) return;
+    if (w == 0u || h == 0u) {
+        if (sh->sc_valid && sh->sc_w == 0u && sh->sc_h == 0u) {
+            if (skips) (*skips)++;
+            return;
+        }
+        sh->sc_valid = true;
+        sh->sc_x = 0u; sh->sc_y = 0u;
+        sh->sc_w = 0u; sh->sc_h = 0u;
+        sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_ALL, 0u, 0u, 0u, 0u);
+        return;
+    }
     if (sh->sc_valid && sh->sc_x == x && sh->sc_y == y && sh->sc_w == w && sh->sc_h == h) {
         if (skips) (*skips)++;
         return;
@@ -482,10 +505,8 @@ void vgxm_ctx_set_scissor(SceGxmContext *ctx, VgxmPassShadow *sh,
     sh->sc_x = x; sh->sc_y = y;
     sh->sc_w = w; sh->sc_h = h;
 
-    uint32_t x_max = x + w - 1u;
-    uint32_t y_max = y + h - 1u;
-    if (x > x_max) x = x_max;
-    if (y > y_max) y = y_max;
+    uint32_t x_max = (w - 1u > UINT32_MAX - x) ? UINT32_MAX : (x + w - 1u);
+    uint32_t y_max = (h - 1u > UINT32_MAX - y) ? UINT32_MAX : (y + h - 1u);
     sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_OUTSIDE, x, y, x_max, y_max);
 }
 
@@ -593,14 +614,17 @@ void vgxm_set_viewport(float x, float y, float w, float h, float zmin, float zma
 }
 
 void vgxm_set_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    if (!g_vgxm.in_pass || w == 0u || h == 0u) return;
-    uint32_t x_max = x + w - 1u;
-    uint32_t y_max = y + h - 1u;
-    if (x_max >= g_vgxm.pass_w) x_max = g_vgxm.pass_w - 1u;
-    if (y_max >= g_vgxm.pass_h) y_max = g_vgxm.pass_h - 1u;
-    if (x > x_max) x = x_max;
-    if (y > y_max) y = y_max;
-    vgxm_ctx_set_scissor(g_vgxm.ctx, &g_vgxm.shadow, x, y, x_max - x + 1u, y_max - y + 1u, &g_vgxm.stats.redundant_skips);
+    if (!g_vgxm.in_pass) return;
+    if (w == 0u || h == 0u || g_vgxm.pass_w == 0u || g_vgxm.pass_h == 0u ||
+        x >= g_vgxm.pass_w || y >= g_vgxm.pass_h) {
+        vgxm_ctx_set_scissor(g_vgxm.ctx, &g_vgxm.shadow, 0u, 0u, 0u, 0u, &g_vgxm.stats.redundant_skips);
+        return;
+    }
+    uint32_t avail_w = g_vgxm.pass_w - x;
+    uint32_t avail_h = g_vgxm.pass_h - y;
+    uint32_t cw = (w > avail_w) ? avail_w : w;
+    uint32_t ch = (h > avail_h) ? avail_h : h;
+    vgxm_ctx_set_scissor(g_vgxm.ctx, &g_vgxm.shadow, x, y, cw, ch, &g_vgxm.stats.redundant_skips);
 }
 
 void vgxm_bind_vertex_stream(uint32_t stream_index, const void *ptr) {
@@ -708,7 +732,7 @@ void vgxm_draw_instanced(VgxmPrimitive prim, VgxmIndexType index_type,
 void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count) {
     if (!g_vgxm.in_pass || !g_vgxm.bound_pipe || vertex_count == 0u) return;
 
-    if (first_vertex + vertex_count <= VGXM_SEQ_INDEX_COUNT) {
+    if (first_vertex <= VGXM_SEQ_INDEX_COUNT && vertex_count <= VGXM_SEQ_INDEX_COUNT - first_vertex) {
         const uint16_t *idx = (const uint16_t *)g_vgxm.seq_indices.ptr + first_vertex;
         sceGxmDraw(g_vgxm.ctx, to_gxm_prim(prim), SCE_GXM_INDEX_FORMAT_U16, idx, vertex_count);
         g_vgxm.stats.draws++;
@@ -716,7 +740,7 @@ void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count)
         return;
     }
 
-    /* Support >65535 non-indexed draws cleanly by offsetting bound vertex stream bases */
+    /* Support >65535 non-indexed draws cleanly by offsetting per-vertex stream bases */
     const VgxmPipeline *pipe = g_vgxm.bound_pipe;
     const void *orig_streams[VGXM_MAX_STREAMS];
     memcpy(orig_streams, g_vgxm.shadow.streams, sizeof(orig_streams));
@@ -729,7 +753,9 @@ void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count)
     while (remaining > 0u) {
         uint32_t chunk = (remaining > step) ? step : remaining;
         for (uint32_t s = 0; s < pipe->stream_count; ++s) {
-            if (orig_streams[s]) {
+            if (orig_streams[s] && pipe->stream_strides[s] > 0u &&
+                pipe->stream_index_source[s] != SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT &&
+                pipe->stream_index_source[s] != SCE_GXM_INDEX_SOURCE_INSTANCE_32BIT) {
                 const uint8_t *shifted = (const uint8_t *)orig_streams[s] +
                                          (size_t)cur_first * pipe->stream_strides[s];
                 sceGxmSetVertexStream(g_vgxm.ctx, s, shifted);
@@ -742,9 +768,11 @@ void vgxm_draw(VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count)
         remaining -= chunk;
     }
 
-    /* Restore original stream pointers */
+    /* Restore original per-vertex stream pointers */
     for (uint32_t s = 0; s < pipe->stream_count; ++s) {
-        if (orig_streams[s]) {
+        if (orig_streams[s] && pipe->stream_strides[s] > 0u &&
+            pipe->stream_index_source[s] != SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT &&
+            pipe->stream_index_source[s] != SCE_GXM_INDEX_SOURCE_INSTANCE_32BIT) {
             sceGxmSetVertexStream(g_vgxm.ctx, s, orig_streams[s]);
         }
     }

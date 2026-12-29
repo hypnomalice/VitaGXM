@@ -35,7 +35,7 @@ VgxmBank *vgxm_bank_load_mem(const void *data, size_t bytes) {
     memcpy(&version, raw + 4, 4);
     memcpy(&count, raw + 8, 4);
     if (version != 1u) return NULL;
-    if (16u + (size_t)count * sizeof(VgxmBankEntry) > bytes) return NULL;
+    if ((size_t)count > (bytes - 16u) / sizeof(VgxmBankEntry)) return NULL;
 
     VgxmBank *bank = (VgxmBank *)calloc(1, sizeof(VgxmBank));
     if (!bank) return NULL;
@@ -91,8 +91,13 @@ VgxmShader *vgxm_bank_get_shader(const VgxmBank *bank, const char *name, VgxmSha
         else if (h > target) hi = mid;
         else {
             const VgxmBankEntry *e = &bank->entries[mid];
-            if (e->name_offset >= bank->size || e->data_offset + e->data_size > bank->size) return NULL;
+            if (e->name_offset >= bank->size ||
+                e->data_offset > bank->size ||
+                e->data_size > bank->size - e->data_offset) {
+                return NULL;
+            }
             const char *entry_name = (const char *)(bank->blob + e->name_offset);
+            if (!memchr(entry_name, '\0', bank->size - e->name_offset)) return NULL;
             if (strcmp(entry_name, name) != 0) return NULL;
             return vgxm_shader_from_gxp(bank->blob + e->data_offset, e->data_size, stage);
         }

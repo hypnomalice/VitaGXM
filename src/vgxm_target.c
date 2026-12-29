@@ -104,6 +104,9 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
     }
 
     if (t->has_color) {
+        /* SceGxm swizzled color targets & sceGxmTextureInitSwizzled require power-of-two dimensions;
+         * fall back cleanly to linear for non-POT targets so surface and texture layouts match. */
+        const bool use_swizzled = desc->swizzled && vgxm_is_pow2(t->width) && vgxm_is_pow2(t->height);
         const uint32_t bpp = color_fmt_bpp(t->color_format);
         const size_t color_bytes = (size_t)t->stride * t->height * bpp;
         if (vgxm_pool_alloc(desc->domain, color_bytes, 64u, &t->color_alloc) != VGXM_OK) {
@@ -113,8 +116,8 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
         }
         memset(t->color_alloc.ptr, 0, color_bytes);
 
-        SceGxmColorSurfaceType surf_type = desc->swizzled ? SCE_GXM_COLOR_SURFACE_SWIZZLED
-                                                          : SCE_GXM_COLOR_SURFACE_LINEAR;
+        SceGxmColorSurfaceType surf_type = use_swizzled ? SCE_GXM_COLOR_SURFACE_SWIZZLED
+                                                        : SCE_GXM_COLOR_SURFACE_LINEAR;
         SceGxmOutputRegisterSize reg_sz = (t->color_format == VGXM_COLOR_RGBA16F || desc->srgb)
                                               ? SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT
                                               : SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT;
@@ -140,7 +143,7 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
         t->color_tex.stride = t->stride;
         t->color_tex.mip_levels = 1;
         t->color_tex.format = color_fmt_to_vgxm_tex(t->color_format);
-        t->color_tex.swizzled = desc->swizzled;
+        t->color_tex.swizzled = use_swizzled;
         t->color_tex.borrowed = true;
         t->color_tex.min_filter = VGXM_FILTER_LINEAR;
         t->color_tex.mag_filter = VGXM_FILTER_LINEAR;
@@ -148,12 +151,20 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
         t->color_tex.wrap_v = VGXM_WRAP_CLAMP;
 
         SceGxmTextureFormat gxm_tf = color_fmt_to_tex_fmt(t->color_format);
-        if (desc->swizzled) {
-            sceGxmTextureInitSwizzled(&t->color_tex.gxm_tex, t->color_alloc.ptr,
-                                      gxm_tf, t->width, t->height, 0);
+        int tex_rc;
+        if (use_swizzled) {
+            tex_rc = sceGxmTextureInitSwizzled(&t->color_tex.gxm_tex, t->color_alloc.ptr,
+                                               gxm_tf, t->width, t->height, 0);
         } else {
-            sceGxmTextureInitLinearStrided(&t->color_tex.gxm_tex, t->color_alloc.ptr,
-                                           gxm_tf, t->width, t->height, t->stride * bpp);
+            tex_rc = sceGxmTextureInitLinearStrided(&t->color_tex.gxm_tex, t->color_alloc.ptr,
+                                                    gxm_tf, t->width, t->height, t->stride * bpp);
+        }
+        if (tex_rc < 0) {
+            vgxm_report_error(VGXM_ERR_GXM, "vgxm_target_create", "sceGxmTextureInit* failed for color target");
+            vgxm_pool_free(&t->color_alloc);
+            sceGxmDestroyRenderTarget(t->rt);
+            free(t);
+            return NULL;
         }
         sceGxmTextureSetMinFilter(&t->color_tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
         sceGxmTextureSetMagFilter(&t->color_tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
@@ -218,9 +229,17 @@ VgxmTarget *vgxm_target_create(const VgxmTargetDesc *desc) {
             t->depth_tex.wrap_u = VGXM_WRAP_CLAMP;
             t->depth_tex.wrap_v = VGXM_WRAP_CLAMP;
 
-            sceGxmTextureInitLinearStrided(&t->depth_tex.gxm_tex, t->depth_alloc.ptr,
-                                           SCE_GXM_TEXTURE_FORMAT_DF32M,
-                                           t->width, t->height, ds_stride * 4u);
+            if (sceGxmTextureInitLinearStrided(&t->depth_tex.gxm_tex, t->depth_alloc.ptr,
+                                               SCE_GXM_TEXTURE_FORMAT_DF32M,
+                                               t->width, t->height, ds_stride * 4u) < 0) {
+                vgxm_report_error(VGXM_ERR_GXM, "vgxm_target_create",
+                                  "sceGxmTextureInitLinearStrided failed for depth target");
+                vgxm_pool_free(&t->depth_alloc);
+                vgxm_pool_free(&t->color_alloc);
+                sceGxmDestroyRenderTarget(t->rt);
+                free(t);
+                return NULL;
+            }
             sceGxmTextureSetMinFilter(&t->depth_tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_POINT);
             sceGxmTextureSetMagFilter(&t->depth_tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_POINT);
             sceGxmTextureSetUAddrMode(&t->depth_tex.gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP);

@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "vgxm_internal.h"
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 SceGxmTextureAddrMode vgxm_to_gxm_wrap(VgxmWrap w) {
     switch (w) {
@@ -102,14 +105,43 @@ static bool is_pow2(uint32_t v) {
     return vgxm_is_pow2(v);
 }
 
-/* Spread lower 16 bits into even bit positions (0, 2, 4, ...) */
-static inline uint32_t morton_spread(uint32_t v) {
-    v &= 0x0000FFFFu;
-    v = (v | (v << 8)) & 0x00FF00FFu;
-    v = (v | (v << 4)) & 0x0F0F0F0Fu;
-    v = (v | (v << 2)) & 0x33333333u;
-    v = (v | (v << 1)) & 0x55555555u;
-    return v;
+/* 256-entry Morton X/Y spread LUTs:
+ * kMortonY spreads 8 bits into even positions (0, 2, ..., 14);
+ * kMortonX spreads 8 bits into odd positions  (1, 3, ..., 15). */
+#define VGXM_MY_ROW(hi) \
+    ((hi) | 0x00u), ((hi) | 0x01u), ((hi) | 0x04u), ((hi) | 0x05u), \
+    ((hi) | 0x10u), ((hi) | 0x11u), ((hi) | 0x14u), ((hi) | 0x15u), \
+    ((hi) | 0x40u), ((hi) | 0x41u), ((hi) | 0x44u), ((hi) | 0x45u), \
+    ((hi) | 0x50u), ((hi) | 0x51u), ((hi) | 0x54u), ((hi) | 0x55u)
+
+static const uint16_t kMortonY[256] = {
+    VGXM_MY_ROW(0x0000u), VGXM_MY_ROW(0x0100u), VGXM_MY_ROW(0x0400u), VGXM_MY_ROW(0x0500u),
+    VGXM_MY_ROW(0x1000u), VGXM_MY_ROW(0x1100u), VGXM_MY_ROW(0x1400u), VGXM_MY_ROW(0x1500u),
+    VGXM_MY_ROW(0x4000u), VGXM_MY_ROW(0x4100u), VGXM_MY_ROW(0x4400u), VGXM_MY_ROW(0x4500u),
+    VGXM_MY_ROW(0x5000u), VGXM_MY_ROW(0x5100u), VGXM_MY_ROW(0x5400u), VGXM_MY_ROW(0x5500u)
+};
+#undef VGXM_MY_ROW
+
+#define VGXM_MX_ROW(hi) \
+    ((hi) | 0x00u), ((hi) | 0x02u), ((hi) | 0x08u), ((hi) | 0x0Au), \
+    ((hi) | 0x20u), ((hi) | 0x22u), ((hi) | 0x28u), ((hi) | 0x2Au), \
+    ((hi) | 0x80u), ((hi) | 0x82u), ((hi) | 0x88u), ((hi) | 0x8Au), \
+    ((hi) | 0xA0u), ((hi) | 0xA2u), ((hi) | 0xA8u), ((hi) | 0xAAu)
+
+static const uint16_t kMortonX[256] = {
+    VGXM_MX_ROW(0x0000u), VGXM_MX_ROW(0x0200u), VGXM_MX_ROW(0x0800u), VGXM_MX_ROW(0x0A00u),
+    VGXM_MX_ROW(0x2000u), VGXM_MX_ROW(0x2200u), VGXM_MX_ROW(0x2800u), VGXM_MX_ROW(0x2A00u),
+    VGXM_MX_ROW(0x8000u), VGXM_MX_ROW(0x8200u), VGXM_MX_ROW(0x8800u), VGXM_MX_ROW(0x8A00u),
+    VGXM_MX_ROW(0xA000u), VGXM_MX_ROW(0xA200u), VGXM_MX_ROW(0xA800u), VGXM_MX_ROW(0xAA00u)
+};
+#undef VGXM_MX_ROW
+
+static inline uint32_t morton_y_lut(uint32_t v) {
+    return (uint32_t)kMortonY[v & 0xFFu] | ((uint32_t)kMortonY[(v >> 8) & 0xFFu] << 16);
+}
+
+static inline uint32_t morton_x_lut(uint32_t v) {
+    return (uint32_t)kMortonX[v & 0xFFu] | ((uint32_t)kMortonX[(v >> 8) & 0xFFu] << 16);
 }
 
 /*
@@ -124,47 +156,81 @@ static void swizzle_level_to_sgx(uint8_t *dst, const uint8_t *src,
     for (uint32_t t = min_dim; t > 1u; t >>= 1) min_bits++;
     const uint32_t low_mask = min_dim - 1u;
     const uint32_t high_shift = min_bits * 2u;
+    const bool wide = (pw > ph);
+    const bool small_lut = (low_mask < 256u);
 
     for (uint32_t y = 0; y < h; ++y) {
-        const uint32_t sy_low = morton_spread(y & low_mask);
+        const uint32_t y_lo = y & low_mask;
+        const uint32_t sy_low = small_lut ? (uint32_t)kMortonY[y_lo] : morton_y_lut(y_lo);
         const uint32_t sy_hi  = (pw < ph) ? ((y >> min_bits) << high_shift) : 0u;
+        const uint32_t sy = sy_low | sy_hi;
         const uint8_t *src_row = src + (size_t)y * w * bpp;
 
         if (bpp == 4u) {
-            const uint32_t *s32 = (const uint32_t *)src_row;
             uint32_t *d32 = (uint32_t *)dst;
-            for (uint32_t x = 0; x < w; ++x) {
-                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
-                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
-                d32[idx] = s32[x];
+            if (small_lut && !wide) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    uint32_t px;
+                    memcpy(&px, src_row + (size_t)x * 4u, 4u);
+                    d32[sy | (uint32_t)kMortonX[x]] = px;
+                }
+            } else {
+                for (uint32_t x = 0; x < w; ++x) {
+                    uint32_t xl = x & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[xl] : morton_x_lut(xl);
+                    uint32_t idx = sy | sx | (wide ? ((x >> min_bits) << high_shift) : 0u);
+                    uint32_t px;
+                    memcpy(&px, src_row + (size_t)x * 4u, 4u);
+                    d32[idx] = px;
+                }
             }
         } else if (bpp == 2u) {
-            const uint16_t *s16 = (const uint16_t *)src_row;
             uint16_t *d16 = (uint16_t *)dst;
-            for (uint32_t x = 0; x < w; ++x) {
-                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
-                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
-                d16[idx] = s16[x];
+            if (small_lut && !wide) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    uint16_t px;
+                    memcpy(&px, src_row + (size_t)x * 2u, 2u);
+                    d16[sy | (uint32_t)kMortonX[x]] = px;
+                }
+            } else {
+                for (uint32_t x = 0; x < w; ++x) {
+                    uint32_t xl = x & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[xl] : morton_x_lut(xl);
+                    uint32_t idx = sy | sx | (wide ? ((x >> min_bits) << high_shift) : 0u);
+                    uint16_t px;
+                    memcpy(&px, src_row + (size_t)x * 2u, 2u);
+                    d16[idx] = px;
+                }
             }
         } else if (bpp == 8u) {
-            const uint64_t *s64 = (const uint64_t *)src_row;
             uint64_t *d64 = (uint64_t *)dst;
             for (uint32_t x = 0; x < w; ++x) {
-                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
-                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
-                d64[idx] = s64[x];
+                uint32_t xl = x & low_mask;
+                uint32_t sx = small_lut ? (uint32_t)kMortonX[xl] : morton_x_lut(xl);
+                uint32_t idx = sy | sx | (wide ? ((x >> min_bits) << high_shift) : 0u);
+                uint64_t px;
+                memcpy(&px, src_row + (size_t)x * 8u, 8u);
+                d64[idx] = px;
             }
         } else if (bpp == 16u) {
             for (uint32_t x = 0; x < w; ++x) {
-                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
-                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
+                uint32_t xl = x & low_mask;
+                uint32_t sx = small_lut ? (uint32_t)kMortonX[xl] : morton_x_lut(xl);
+                uint32_t idx = sy | sx | (wide ? ((x >> min_bits) << high_shift) : 0u);
                 memcpy(dst + (size_t)idx * 16u, src_row + (size_t)x * 16u, 16u);
             }
         } else {
-            for (uint32_t x = 0; x < w; ++x) {
-                uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
-                             | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
-                dst[idx] = src_row[x];
+            if (small_lut && !wide) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    dst[sy | (uint32_t)kMortonX[x]] = src_row[x];
+                }
+            } else {
+                for (uint32_t x = 0; x < w; ++x) {
+                    uint32_t xl = x & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[xl] : morton_x_lut(xl);
+                    uint32_t idx = sy | sx | (wide ? ((x >> min_bits) << high_shift) : 0u);
+                    dst[idx] = src_row[x];
+                }
             }
         }
     }
@@ -177,18 +243,23 @@ static void swizzle_level_p4_to_sgx(uint8_t *dst, const uint8_t *src,
     for (uint32_t t = min_dim; t > 1u; t >>= 1) min_bits++;
     const uint32_t low_mask = min_dim - 1u;
     const uint32_t high_shift = min_bits * 2u;
+    const bool wide = (pw > ph);
+    const bool small_lut = (low_mask < 256u);
     const size_t dst_bytes = ((size_t)pw * (size_t)ph + 1u) / 2u;
     const size_t src_row_bytes = ((size_t)w + 1u) / 2u;
     memset(dst, 0, dst_bytes);
 
     for (uint32_t y = 0; y < h; ++y) {
-        const uint32_t sy_low = morton_spread(y & low_mask);
+        const uint32_t y_lo = y & low_mask;
+        const uint32_t sy_low = small_lut ? (uint32_t)kMortonY[y_lo] : morton_y_lut(y_lo);
         const uint32_t sy_hi  = (pw < ph) ? ((y >> min_bits) << high_shift) : 0u;
+        const uint32_t sy = sy_low | sy_hi;
         const uint8_t *src_row = src + (size_t)y * src_row_bytes;
         for (uint32_t x = 0; x < w; ++x) {
             uint8_t nib = (uint8_t)((src_row[x >> 1] >> ((x & 1u) * 4u)) & 0x0Fu);
-            uint32_t idx = sy_low | (morton_spread(x & low_mask) << 1) | sy_hi
-                         | ((pw > ph) ? ((x >> min_bits) << high_shift) : 0u);
+            uint32_t xl = x & low_mask;
+            uint32_t sx = small_lut ? (uint32_t)kMortonX[xl] : morton_x_lut(xl);
+            uint32_t idx = sy | sx | (wide ? ((x >> min_bits) << high_shift) : 0u);
             dst[idx >> 1] |= (uint8_t)(nib << ((idx & 1u) * 4u));
         }
     }
@@ -236,15 +307,16 @@ static size_t tex_level_bytes(VgxmTextureFormat fmt, uint32_t w, uint32_t h, uin
 
 static size_t tex_total_bytes(VgxmTextureFormat fmt, uint32_t w, uint32_t h,
                               uint32_t stride0, uint32_t mips, bool swizzled) {
+    /* SGX543 mip chains are contiguous with 0 inter-level padding; pad total allocation to 16B. */
     size_t total = 0u;
     uint32_t lw = w, lh = h;
     for (uint32_t m = 0; m < mips; ++m) {
         uint32_t ls = (m == 0u && !swizzled) ? stride0 : lw;
-        total += vgxm_align_up(tex_level_bytes(fmt, lw, lh, ls, swizzled), 16u);
+        total += tex_level_bytes(fmt, lw, lh, ls, swizzled);
         lw = (lw > 1u) ? (lw >> 1) : 1u;
         lh = (lh > 1u) ? (lh >> 1) : 1u;
     }
-    return total;
+    return vgxm_align_up(total, 16u);
 }
 
 size_t vgxm_tex_mip_offset(const VgxmTexture *tex, uint32_t mip,
@@ -253,7 +325,7 @@ size_t vgxm_tex_mip_offset(const VgxmTexture *tex, uint32_t mip,
     uint32_t lw = tex->width, lh = tex->height;
     for (uint32_t m = 0; m < mip; ++m) {
         uint32_t ls = (m == 0u && !tex->swizzled) ? tex->stride : lw;
-        offset += vgxm_align_up(tex_level_bytes(tex->format, lw, lh, ls, tex->swizzled), 16u);
+        offset += tex_level_bytes(tex->format, lw, lh, ls, tex->swizzled);
         lw = (lw > 1u) ? (lw >> 1) : 1u;
         lh = (lh > 1u) ? (lh >> 1) : 1u;
     }
@@ -382,14 +454,8 @@ VgxmResult vgxm_texture_update(VgxmTexture *tex, uint32_t mip, const void *pixel
         return VGXM_ERR_INVALID_ARG;
     }
 
-    size_t offset = 0u;
-    uint32_t lw = tex->width, lh = tex->height;
-    for (uint32_t m = 0; m < mip; ++m) {
-        uint32_t ls = (m == 0u && !tex->swizzled) ? tex->stride : lw;
-        offset += vgxm_align_up(tex_level_bytes(tex->format, lw, lh, ls, tex->swizzled), 16u);
-        lw = (lw > 1u) ? (lw >> 1) : 1u;
-        lh = (lh > 1u) ? (lh >> 1) : 1u;
-    }
+    uint32_t lw = 0u, lh = 0u;
+    size_t offset = vgxm_tex_mip_offset(tex, mip, &lw, &lh, NULL);
 
     uint32_t bpp = tex_bpp(tex->format);
     if (tex->swizzled && !tex->pre_swizzled) {
@@ -459,7 +525,7 @@ VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
                                     uint32_t w, uint32_t h,
                                     const void *pixels, uint32_t src_row_pitch_bytes) {
     if (!tex || !pixels || tex->borrowed || w == 0u || h == 0u) return VGXM_ERR_INVALID_ARG;
-    if (x + w > tex->width || y + h > tex->height) {
+    if (w > tex->width || h > tex->height || x > tex->width - w || y > tex->height - h) {
         vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_texture_update_rect", "sub-rect exceeds texture bounds");
         return VGXM_ERR_INVALID_ARG;
     }
@@ -478,18 +544,56 @@ VgxmResult vgxm_texture_update_rect(VgxmTexture *tex, uint32_t x, uint32_t y,
         for (uint32_t t = min_dim; t > 1u; t >>= 1) min_bits++;
         const uint32_t low_mask = min_dim - 1u;
         const uint32_t high_shift = min_bits * 2u;
+        const bool wide = (pw > ph);
+        const bool small_lut = (low_mask < 256u);
         uint8_t *dst = (uint8_t *)tex->alloc.ptr;
 
         for (uint32_t row = 0; row < h; ++row) {
             uint32_t dy = y + row;
-            uint32_t sy_low = morton_spread(dy & low_mask);
+            uint32_t dy_lo = dy & low_mask;
+            uint32_t sy_low = small_lut ? (uint32_t)kMortonY[dy_lo] : morton_y_lut(dy_lo);
             uint32_t sy_hi  = (pw < ph) ? ((dy >> min_bits) << high_shift) : 0u;
+            uint32_t sy = sy_low | sy_hi;
             const uint8_t *srow = src + (size_t)row * src_pitch;
-            for (uint32_t col = 0; col < w; ++col) {
-                uint32_t dx = x + col;
-                uint32_t idx = sy_low | (morton_spread(dx & low_mask) << 1) | sy_hi
-                             | ((pw > ph) ? ((dx >> min_bits) << high_shift) : 0u);
-                memcpy(dst + (size_t)idx * bpp, srow + (size_t)col * bpp, bpp);
+
+            if (bpp == 4u) {
+                uint32_t *d32 = (uint32_t *)dst;
+                for (uint32_t col = 0; col < w; ++col) {
+                    uint32_t dx = x + col;
+                    uint32_t dx_lo = dx & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[dx_lo] : morton_x_lut(dx_lo);
+                    uint32_t idx = sy | sx | (wide ? ((dx >> min_bits) << high_shift) : 0u);
+                    uint32_t px;
+                    memcpy(&px, srow + (size_t)col * 4u, 4u);
+                    d32[idx] = px;
+                }
+            } else if (bpp == 2u) {
+                uint16_t *d16 = (uint16_t *)dst;
+                for (uint32_t col = 0; col < w; ++col) {
+                    uint32_t dx = x + col;
+                    uint32_t dx_lo = dx & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[dx_lo] : morton_x_lut(dx_lo);
+                    uint32_t idx = sy | sx | (wide ? ((dx >> min_bits) << high_shift) : 0u);
+                    uint16_t px;
+                    memcpy(&px, srow + (size_t)col * 2u, 2u);
+                    d16[idx] = px;
+                }
+            } else if (bpp == 1u) {
+                for (uint32_t col = 0; col < w; ++col) {
+                    uint32_t dx = x + col;
+                    uint32_t dx_lo = dx & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[dx_lo] : morton_x_lut(dx_lo);
+                    uint32_t idx = sy | sx | (wide ? ((dx >> min_bits) << high_shift) : 0u);
+                    dst[idx] = srow[col];
+                }
+            } else {
+                for (uint32_t col = 0; col < w; ++col) {
+                    uint32_t dx = x + col;
+                    uint32_t dx_lo = dx & low_mask;
+                    uint32_t sx = small_lut ? (uint32_t)kMortonX[dx_lo] : morton_x_lut(dx_lo);
+                    uint32_t idx = sy | sx | (wide ? ((dx >> min_bits) << high_shift) : 0u);
+                    memcpy(dst + (size_t)idx * bpp, srow + (size_t)col * bpp, bpp);
+                }
             }
         }
         return VGXM_OK;
@@ -526,6 +630,55 @@ VgxmResult vgxm_texture_set_srgb(VgxmTexture *tex, bool enabled) {
     return VGXM_OK;
 }
 
+static void downsample_rgba8_2x(uint8_t *dst, const uint8_t *src,
+                                uint32_t pw, uint32_t ph, uint32_t nw, uint32_t nh) {
+    for (uint32_t y = 0; y < nh; ++y) {
+        uint32_t sy0 = y * 2u;
+        uint32_t sy1 = (sy0 + 1u < ph) ? (sy0 + 1u) : sy0;
+        const uint8_t *row0 = src + (size_t)sy0 * pw * 4u;
+        const uint8_t *row1 = src + (size_t)sy1 * pw * 4u;
+        uint8_t *drow = dst + (size_t)y * nw * 4u;
+        uint32_t x = 0u;
+
+#ifdef __ARM_NEON
+        if (pw >= 8u) {
+            uint32_t vec_end = (pw >> 1) & ~3u;
+            if (vec_end > nw) vec_end = nw & ~3u;
+            for (; x < vec_end; x += 4u) {
+                uint32x4_t a03 = vreinterpretq_u32_u8(vld1q_u8(row0 + (size_t)x * 8u));
+                uint32x4_t a47 = vreinterpretq_u32_u8(vld1q_u8(row0 + (size_t)x * 8u + 16u));
+                uint32x4_t b03 = vreinterpretq_u32_u8(vld1q_u8(row1 + (size_t)x * 8u));
+                uint32x4_t b47 = vreinterpretq_u32_u8(vld1q_u8(row1 + (size_t)x * 8u + 16u));
+                uint32x4x2_t r0 = vuzpq_u32(a03, a47);
+                uint32x4x2_t r1 = vuzpq_u32(b03, b47);
+                uint8x16_t p00 = vreinterpretq_u8_u32(r0.val[0]);
+                uint8x16_t p10 = vreinterpretq_u8_u32(r0.val[1]);
+                uint8x16_t p01 = vreinterpretq_u8_u32(r1.val[0]);
+                uint8x16_t p11 = vreinterpretq_u8_u32(r1.val[1]);
+                uint16x8_t sum_lo = vaddq_u16(vaddl_u8(vget_low_u8(p00), vget_low_u8(p10)),
+                                              vaddl_u8(vget_low_u8(p01), vget_low_u8(p11)));
+                uint16x8_t sum_hi = vaddq_u16(vaddl_u8(vget_high_u8(p00), vget_high_u8(p10)),
+                                              vaddl_u8(vget_high_u8(p01), vget_high_u8(p11)));
+                vst1q_u8(drow + (size_t)x * 4u,
+                         vcombine_u8(vrshrn_n_u16(sum_lo, 2), vrshrn_n_u16(sum_hi, 2)));
+            }
+        }
+#endif
+        for (; x < nw; ++x) {
+            uint32_t sx0 = x * 2u;
+            uint32_t sx1 = (sx0 + 1u < pw) ? (sx0 + 1u) : sx0;
+            const uint8_t *p00 = row0 + (size_t)sx0 * 4u;
+            const uint8_t *p10 = row0 + (size_t)sx1 * 4u;
+            const uint8_t *p01 = row1 + (size_t)sx0 * 4u;
+            const uint8_t *p11 = row1 + (size_t)sx1 * 4u;
+            uint8_t *out = drow + (size_t)x * 4u;
+            for (uint32_t c = 0; c < 4u; ++c) {
+                out[c] = (uint8_t)((p00[c] + p10[c] + p01[c] + p11[c] + 2u) >> 2);
+            }
+        }
+    }
+}
+
 VgxmResult vgxm_texture_generate_mipmaps(VgxmTexture *tex, const void *base_rgba8) {
     if (!tex || !base_rgba8 || tex->borrowed || tex->format != VGXM_TEX_RGBA8) {
         return VGXM_ERR_INVALID_ARG;
@@ -535,44 +688,34 @@ VgxmResult vgxm_texture_generate_mipmaps(VgxmTexture *tex, const void *base_rgba
     if (res != VGXM_OK || tex->mip_levels <= 1u) return res;
 
     uint32_t pw = tex->width, ph = tex->height;
-    size_t prev_bytes = (size_t)pw * ph * 4u;
-    uint8_t *prev = (uint8_t *)malloc(prev_bytes);
-    if (!prev) return VGXM_ERR_OUT_OF_MEMORY;
-    memcpy(prev, base_rgba8, prev_bytes);
+    uint32_t w1 = (pw > 1u) ? (pw >> 1) : 1u;
+    uint32_t h1 = (ph > 1u) ? (ph >> 1) : 1u;
+    uint32_t w2 = (w1 > 1u) ? (w1 >> 1) : 1u;
+    uint32_t h2 = (h1 > 1u) ? (h1 >> 1) : 1u;
+
+    /* Single reusable ping-pong allocation: buf_a holds odd mips, buf_b holds even mips >= 2. */
+    size_t sz_a = (size_t)w1 * (size_t)h1 * 4u;
+    size_t sz_b = (tex->mip_levels > 2u) ? ((size_t)w2 * (size_t)h2 * 4u) : 0u;
+    uint8_t *scratch = (uint8_t *)malloc(sz_a + sz_b);
+    if (!scratch) return VGXM_ERR_OUT_OF_MEMORY;
+
+    uint8_t *buf_a = scratch;
+    uint8_t *buf_b = scratch + sz_a;
+    const uint8_t *src = (const uint8_t *)base_rgba8;
 
     for (uint32_t m = 1u; m < tex->mip_levels; ++m) {
         uint32_t nw = (pw > 1u) ? (pw >> 1) : 1u;
         uint32_t nh = (ph > 1u) ? (ph >> 1) : 1u;
-        uint8_t *next = (uint8_t *)malloc((size_t)nw * nh * 4u);
-        if (!next) {
-            free(prev);
-            return VGXM_ERR_OUT_OF_MEMORY;
-        }
-        for (uint32_t y = 0; y < nh; ++y) {
-            uint32_t sy0 = y * 2u;
-            uint32_t sy1 = (sy0 + 1u < ph) ? (sy0 + 1u) : sy0;
-            for (uint32_t x = 0; x < nw; ++x) {
-                uint32_t sx0 = x * 2u;
-                uint32_t sx1 = (sx0 + 1u < pw) ? (sx0 + 1u) : sx0;
-                const uint8_t *p00 = prev + ((size_t)sy0 * pw + sx0) * 4u;
-                const uint8_t *p10 = prev + ((size_t)sy0 * pw + sx1) * 4u;
-                const uint8_t *p01 = prev + ((size_t)sy1 * pw + sx0) * 4u;
-                const uint8_t *p11 = prev + ((size_t)sy1 * pw + sx1) * 4u;
-                uint8_t *dst = next + ((size_t)y * nw + x) * 4u;
-                for (uint32_t c = 0; c < 4u; ++c) {
-                    dst[c] = (uint8_t)((p00[c] + p10[c] + p01[c] + p11[c] + 2u) >> 2);
-                }
-            }
-        }
-        res = vgxm_texture_update(tex, m, next, 0u);
-        free(prev);
-        prev = next;
+        uint8_t *dst = (m & 1u) ? buf_a : buf_b;
+        downsample_rgba8_2x(dst, src, pw, ph, nw, nh);
+        res = vgxm_texture_update(tex, m, dst, 0u);
+        src = dst;
         pw = nw;
         ph = nh;
         if (res != VGXM_OK) break;
     }
 
-    free(prev);
+    free(scratch);
     return res;
 }
 
@@ -694,7 +837,7 @@ VgxmResult vgxm_texture_update_cube_face(VgxmTexture *tex, VgxmCubeFace face, ui
     size_t offset = (size_t)face * tex->cube_face_stride;
     uint32_t lw = tex->width, lh = tex->height;
     for (uint32_t m = 0; m < mip; ++m) {
-        offset += vgxm_align_up(tex_level_bytes(tex->format, lw, lh, lw, true), 16u);
+        offset += tex_level_bytes(tex->format, lw, lh, lw, true);
         lw = (lw > 1u) ? (lw >> 1) : 1u;
         lh = (lh > 1u) ? (lh >> 1) : 1u;
     }
@@ -799,6 +942,11 @@ VgxmResult vgxm_texture_set_external_data(VgxmTexture *tex, void *gpu_ptr) {
     if (sceGxmTextureSetData(&tex->gxm_tex, gpu_ptr) < 0) {
         vgxm_report_error(VGXM_ERR_GXM, "vgxm_texture_set_external_data", "sceGxmTextureSetData failed");
         return VGXM_ERR_GXM;
+    }
+    /* Invalidate pass shadow cache so re-binding pushes the updated GPU pointer. */
+    for (uint32_t i = 0; i < VGXM_MAX_TEX_UNITS; ++i) {
+        if (g_vgxm.shadow.frag_tex[i] == tex) g_vgxm.shadow.frag_tex[i] = NULL;
+        if (g_vgxm.shadow.vert_tex[i] == tex) g_vgxm.shadow.vert_tex[i] = NULL;
     }
     return VGXM_OK;
 }

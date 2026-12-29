@@ -286,10 +286,18 @@ void vgxm_r2d_flush(VgxmR2D *r) {
 
         vgxm_bind_pipeline(r->pipes[(uint32_t)r->cur_pipe_blend & 3u]);
         vgxm_set_viewport(0.0f, 0.0f, (float)tw, (float)th, 0.0f, 1.0f);
-        if (r->clip_enabled && r->clip_rect.w > 0.0f && r->clip_rect.h > 0.0f) {
-            uint32_t cx = (r->clip_rect.x > 0.0f) ? (uint32_t)r->clip_rect.x : 0u;
-            uint32_t cy = (r->clip_rect.y > 0.0f) ? (uint32_t)r->clip_rect.y : 0u;
-            vgxm_set_scissor(cx, cy, (uint32_t)r->clip_rect.w, (uint32_t)r->clip_rect.h);
+        if (r->clip_enabled) {
+            float rx = r->clip_rect.x;
+            float ry = r->clip_rect.y;
+            float rw = r->clip_rect.w;
+            float rh = r->clip_rect.h;
+            if (rx < 0.0f) { rw += rx; rx = 0.0f; }
+            if (ry < 0.0f) { rh += ry; ry = 0.0f; }
+            if (rw > 0.0f && rh > 0.0f) {
+                vgxm_set_scissor((uint32_t)rx, (uint32_t)ry, (uint32_t)rw, (uint32_t)rh);
+            } else {
+                vgxm_set_scissor(0u, 0u, 0u, 0u);
+            }
         } else {
             vgxm_set_scissor(0u, 0u, tw, th);
         }

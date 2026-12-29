@@ -260,7 +260,7 @@ void vgxm_dctx_set_viewport(VgxmDeferredContext *dctx, float x, float y, float w
 }
 
 void vgxm_dctx_set_scissor(VgxmDeferredContext *dctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    if (!dctx || !dctx->recording || w == 0u || h == 0u) return;
+    if (!dctx || !dctx->recording) return;
     vgxm_ctx_set_scissor(dctx->ctx, &dctx->shadow, x, y, w, h, NULL);
 }
 
@@ -321,28 +321,43 @@ void vgxm_dctx_draw_instanced(VgxmDeferredContext *dctx, VgxmPrimitive prim, Vgx
 void vgxm_dctx_draw(VgxmDeferredContext *dctx, VgxmPrimitive prim, uint32_t first_vertex, uint32_t vertex_count) {
     if (!dctx || !dctx->recording || vertex_count == 0u || !g_vgxm.seq_indices.ptr) return;
     const uint16_t *seq = (const uint16_t *)g_vgxm.seq_indices.ptr;
-    if (first_vertex + vertex_count <= VGXM_SEQ_INDEX_COUNT) {
+    if (first_vertex <= VGXM_SEQ_INDEX_COUNT && vertex_count <= VGXM_SEQ_INDEX_COUNT - first_vertex) {
         sceGxmDraw(dctx->ctx, vgxm_to_gxm_prim(prim), SCE_GXM_INDEX_FORMAT_U16, seq + first_vertex, vertex_count);
-    } else if (dctx->bound_pipe && vertex_count <= VGXM_SEQ_INDEX_COUNT) {
-        /* Rebase per-vertex streams temporarily using first_vertex */
-        const VgxmPipeline *p = dctx->bound_pipe;
-        const void *saved[VGXM_MAX_STREAMS];
+        return;
+    }
+    if (!dctx->bound_pipe) return;
+
+    /* Chunk >65536 or high-offset non-indexed draws by rebasing per-vertex streams */
+    const VgxmPipeline *p = dctx->bound_pipe;
+    const void *saved[VGXM_MAX_STREAMS];
+    memcpy(saved, dctx->shadow.streams, sizeof(saved));
+
+    uint32_t step = (prim == VGXM_PRIM_TRIANGLES) ? 65535u :
+                    (prim == VGXM_PRIM_LINES)     ? 65534u : 65536u;
+    uint32_t remaining = vertex_count;
+    uint32_t cur_first = first_vertex;
+
+    while (remaining > 0u) {
+        uint32_t chunk = (remaining > step) ? step : remaining;
         for (uint32_t i = 0; i < p->stream_count; ++i) {
-            saved[i] = dctx->shadow.streams[i];
             if (saved[i] && p->stream_strides[i] > 0u &&
                 p->stream_index_source[i] != SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT &&
                 p->stream_index_source[i] != SCE_GXM_INDEX_SOURCE_INSTANCE_32BIT) {
-                const uint8_t *rebased = (const uint8_t *)saved[i] + (size_t)first_vertex * p->stream_strides[i];
+                const uint8_t *rebased = (const uint8_t *)saved[i] +
+                                         (size_t)cur_first * p->stream_strides[i];
                 sceGxmSetVertexStream(dctx->ctx, i, rebased);
             }
         }
-        sceGxmDraw(dctx->ctx, vgxm_to_gxm_prim(prim), SCE_GXM_INDEX_FORMAT_U16, seq, vertex_count);
-        for (uint32_t i = 0; i < p->stream_count; ++i) {
-            if (saved[i] && p->stream_strides[i] > 0u &&
-                p->stream_index_source[i] != SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT &&
-                p->stream_index_source[i] != SCE_GXM_INDEX_SOURCE_INSTANCE_32BIT) {
-                sceGxmSetVertexStream(dctx->ctx, i, saved[i]);
-            }
+        sceGxmDraw(dctx->ctx, vgxm_to_gxm_prim(prim), SCE_GXM_INDEX_FORMAT_U16, seq, chunk);
+        cur_first += chunk;
+        remaining -= chunk;
+    }
+
+    for (uint32_t i = 0; i < p->stream_count; ++i) {
+        if (saved[i] && p->stream_strides[i] > 0u &&
+            p->stream_index_source[i] != SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT &&
+            p->stream_index_source[i] != SCE_GXM_INDEX_SOURCE_INSTANCE_32BIT) {
+            sceGxmSetVertexStream(dctx->ctx, i, saved[i]);
         }
     }
 }

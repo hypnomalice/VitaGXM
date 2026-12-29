@@ -6,5 +6,5 @@ includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 Name: VitaGXM
 Description: Clean-room MIT-licensed native SceGxm 3D graphics library for PlayStation Vita
 Version: @PROJECT_VERSION@
-Libs: -L${libdir} -lVitaGXM -lSceGxm_stub -lSceDisplay_stub -lSceKernelDmacMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceLibKernel_stub -lm
+Libs: -L${libdir} -lVitaGXM -lSceGxm_stub -lSceDisplay_stub -lSceKernelDmacMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceLibKernel_stub@VITAGXM_PC_EXTRA_LIBS@ -lm
 Cflags: -I${includedir}

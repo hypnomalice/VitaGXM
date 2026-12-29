@@ -178,6 +178,9 @@ typedef struct {
     int32_t               bias_units;
     bool                  stencil_valid;
     VgxmStencilDesc       stencil;
+    bool                  stencil_ref_valid;
+    uint8_t               stencil_front_ref;
+    uint8_t               stencil_back_ref;
     bool                  poly_valid;
     VgxmPolygonMode       poly_mode;
     bool                  line_valid;
@@ -194,6 +197,7 @@ typedef struct {
 } VgxmPassShadow;
 
 typedef struct {
+    bool                 gxm_hw_initialized;
     bool                 initialized;
     bool                 in_frame;
     bool                 in_pass;

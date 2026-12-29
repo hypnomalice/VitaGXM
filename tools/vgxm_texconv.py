@@ -18,7 +18,7 @@ Binary `.vgxt` layout (little-endian, 32-byte header):
   payload_bytes  = uint32
   reserved[3]    = uint32[3]
   palette[palette_count]  = uint32 RGBA8 (little-endian ABGR)
-  pixels[payload_bytes]   = mip0..mipN-1, each 16-byte aligned (exact VitaGXM layout)
+  pixels[payload_bytes]   = contiguous mip0..mipN-1, total payload padded to 16 bytes (exact VitaGXM layout)
 """
 import argparse
 import struct
@@ -269,11 +269,12 @@ def main() -> int:
             else:
                 lvl_bytes = raw_lvl
         payload.extend(lvl_bytes)
-        pad = align16(len(payload)) - len(payload)
-        if pad:
-            payload.extend(b"\x00" * pad)
         if m + 1 < mips:
             cur_w, cur_h, cur_rgba = downscale_rgba_2x(cur_rgba, cur_w, cur_h)
+
+    pad = align16(len(payload)) - len(payload)
+    if pad:
+        payload.extend(b"\x00" * pad)
 
     flags = (1 if swizzled else 0) | (2 if args.srgb else 0)
     header = struct.pack(

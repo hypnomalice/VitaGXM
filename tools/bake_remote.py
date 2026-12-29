@@ -10,9 +10,9 @@ Optionally packs all compiled .gxp shaders into a VitaGXM `.gxb` shader bank
 (`--pack`) and/or emits an embeddable C byte-array header (`--c-header`).
 
 Examples:
-  python3 tools/bake_remote.py --host 192.168.0.136 --ping
-  python3 tools/bake_remote.py --host 192.168.0.136 --out build/gxp shaders/*.cg
-  python3 tools/bake_remote.py --host 192.168.0.136 --out shaders/starter \\
+  python3 tools/bake_remote.py --host <VITA_IP> --ping
+  python3 tools/bake_remote.py --host <VITA_IP> --out build/gxp shaders/*.cg
+  python3 tools/bake_remote.py --host <VITA_IP> --out shaders/starter \\
       --pack shaders/starter/vitagxm_starter.gxb \\
       --c-header src/vgxm_starter_data.h --symbol kVgxmStarterBankData \\
       shaders/starter/*.cg
