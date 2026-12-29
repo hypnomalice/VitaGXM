@@ -184,12 +184,38 @@ VgxmResult vgxm_deferred_end(VgxmDeferredContext *dctx, VgxmCommandList *out_lis
     return VGXM_OK;
 }
 
+/* SGX543 VDM hardware patches the tail return-link inside a SceGxmCommandList's
+ * VDM buffer during sceGxmExecuteCommandList(). Re-executing the exact same
+ * command list while an earlier frame is still in flight on the GPU corrupts
+ * that return link and triggers a hard GPU fault. Track recently executed lists
+ * so accidental reuse fails safely with VGXM_ERR_VALIDATION instead of crashing. */
+#define VGXM_CMDLIST_INFLIGHT_CAP 32u
+
+typedef struct {
+    SceGxmCommandList list;
+    uint64_t          frame;
+    bool              used;
+} VgxmInflightCmdList;
+
+static VgxmInflightCmdList s_inflight_lists[VGXM_CMDLIST_INFLIGHT_CAP];
+static uint32_t            s_inflight_cursor = 0u;
+
 VgxmResult vgxm_execute_command_list(const VgxmCommandList *list) {
     if (!g_vgxm.initialized || !g_vgxm.in_pass) {
         vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_execute_command_list", "must be called inside an active pass");
         return VGXM_ERR_VALIDATION;
     }
     if (!list || !list->valid) return VGXM_ERR_INVALID_ARG;
+
+    for (uint32_t i = 0u; i < VGXM_CMDLIST_INFLIGHT_CAP; ++i) {
+        if (s_inflight_lists[i].used &&
+            (g_vgxm.stats.frame_index - s_inflight_lists[i].frame) < VGXM_FB_COUNT &&
+            memcmp(&s_inflight_lists[i].list, &list->gxm_list, sizeof(SceGxmCommandList)) == 0) {
+            vgxm_report_error(VGXM_ERR_VALIDATION, "vgxm_execute_command_list",
+                              "SceGxmCommandList cannot be re-executed while previous submission is in flight; record per-frame into triple-buffered VgxmDeferredCtx");
+            return VGXM_ERR_VALIDATION;
+        }
+    }
 
     SceGxmCommandList tmp = list->gxm_list;
     int rc = sceGxmExecuteCommandList(g_vgxm.ctx, &tmp);
@@ -200,6 +226,11 @@ VgxmResult vgxm_execute_command_list(const VgxmCommandList *list) {
         vgxm_report_error(VGXM_ERR_GXM, "vgxm_execute_command_list", "sceGxmExecuteCommandList failed");
         return VGXM_ERR_GXM;
     }
+    VgxmInflightCmdList *slot = &s_inflight_lists[s_inflight_cursor];
+    slot->list  = list->gxm_list;
+    slot->frame = g_vgxm.stats.frame_index;
+    slot->used  = true;
+    s_inflight_cursor = (s_inflight_cursor + 1u) % VGXM_CMDLIST_INFLIGHT_CAP;
     return VGXM_OK;
 }
 

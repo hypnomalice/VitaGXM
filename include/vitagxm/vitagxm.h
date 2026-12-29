@@ -474,8 +474,9 @@ VgxmResult vgxm_execute_command_list(const VgxmCommandList *list);
 
 /**
  * Lightweight command list lifecycle wrappers over VgxmDeferredCtx / VgxmCmdList.
- * A finalized VgxmCmdList remains reusable across frames until its parent VgxmDeferredCtx
- * starts a new recording that wraps around the triple-buffered ring.
+ * On SGX543 hardware, sceGxmExecuteCommandList() patches the VDM return-link in place,
+ * so record once per frame into VgxmDeferredCtx's triple-buffered slots (or wait
+ * VGXM_FB_COUNT frames before re-executing the exact same VgxmCmdList).
  */
 VgxmResult vgxm_cmdlist_begin(VgxmDeferredCtx *dctx);
 VgxmResult vgxm_cmdlist_end(VgxmDeferredCtx *dctx, VgxmCmdList *out_list);
