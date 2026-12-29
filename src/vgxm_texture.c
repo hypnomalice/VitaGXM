@@ -586,6 +586,11 @@ void vgxm_texture_set_sampler(VgxmTexture *tex, VgxmFilter min_f, VgxmFilter mag
     sceGxmTextureSetMagFilter(&tex->gxm_tex, vgxm_to_gxm_filter(mag_f));
     sceGxmTextureSetUAddrMode(&tex->gxm_tex, vgxm_to_gxm_wrap(wrap_u));
     sceGxmTextureSetVAddrMode(&tex->gxm_tex, vgxm_to_gxm_wrap(wrap_v));
+    /* Invalidate pass shadow cache so re-binding this texture pushes updated sampler state. */
+    for (uint32_t i = 0; i < VGXM_MAX_TEX_UNITS; ++i) {
+        if (g_vgxm.shadow.frag_tex[i] == tex) g_vgxm.shadow.frag_tex[i] = NULL;
+        if (g_vgxm.shadow.vert_tex[i] == tex) g_vgxm.shadow.vert_tex[i] = NULL;
+    }
 }
 
 void vgxm_texture_set_mip_filter(VgxmTexture *tex, VgxmMipFilter mip_filter, uint32_t lod_bias) {
@@ -597,6 +602,10 @@ void vgxm_texture_set_mip_filter(VgxmTexture *tex, VgxmMipFilter mip_filter, uin
                                   : SCE_GXM_TEXTURE_MIP_FILTER_DISABLED);
     if (lod_bias > 63u) lod_bias = 63u;
     sceGxmTextureSetLodBias(&tex->gxm_tex, lod_bias);
+    for (uint32_t i = 0; i < VGXM_MAX_TEX_UNITS; ++i) {
+        if (g_vgxm.shadow.frag_tex[i] == tex) g_vgxm.shadow.frag_tex[i] = NULL;
+        if (g_vgxm.shadow.vert_tex[i] == tex) g_vgxm.shadow.vert_tex[i] = NULL;
+    }
 }
 
 uint32_t vgxm_texture_get_lod_bias(const VgxmTexture *tex) {
