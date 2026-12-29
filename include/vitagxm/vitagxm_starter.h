@@ -10,8 +10,9 @@ extern "C" {
 
 /**
  * Built-in pure-MIT pre-baked starter shader names contained in the bank returned by
- * vgxm_starter_bank_open() (22 shaders total). Allows building full 3D/2D/video VitaGXM
- * apps on PC without baking custom .cg shaders first (zero libshacccg.suprx required).
+ * vgxm_starter_bank_open() (27 shaders total: FP16 half4/fixed4 + zero-discard _opaque
+ * variants). Allows building full 3D/2D/video VitaGXM apps on PC without baking custom
+ * .cg shaders first (zero libshacccg.suprx required).
  *
  * Included shader pairs (sources in shaders/starter/ .cg files):
  *   - "unlit_tex_v" / "unlit_tex_f"
