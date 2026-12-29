@@ -4,6 +4,13 @@
 
 #ifdef VITAGXM_HAS_RUNTIME_CG
 #include <vitashark.h>
+static void vgxm_shark_log_cb(const char *msg, shark_log_level level, int line) {
+    if (level == SHARK_LOG_ERROR && msg) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "line %d: %s", line, msg);
+        vgxm_report_error(VGXM_ERR_SHADER, "vitaShaRK", buf);
+    }
+}
 #endif
 
 VgxmState g_vgxm;
@@ -300,8 +307,12 @@ VgxmResult vgxm_init(const VgxmDesc *user_desc) {
 
 #ifdef VITAGXM_HAS_RUNTIME_CG
     if (d.enable_runtime_cg) {
-        if (shark_init(NULL) >= 0) {
+        shark_set_warnings_level(SHARK_WARN_SILENT);
+        shark_install_log_cb(vgxm_shark_log_cb);
+        if (shark_init(NULL) >= 0 || shark_init("ur0:data/libshacccg.suprx") >= 0) {
             g_vgxm.runtime_cg_ready = true;
+        } else {
+            vgxm_report_error(VGXM_ERR_UNSUPPORTED, "vgxm_init", "vitaShaRK init failed (ur0:data/libshacccg.suprx unavailable)");
         }
     }
 #endif

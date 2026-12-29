@@ -651,11 +651,11 @@ void vgxm_uniform_set_floats(void *uniform_buf, const SceGxmProgramParameter *pa
 void vgxm_uniform_write_fast(void *uniform_buf, VgxmUniform u,
                              const float *values, uint32_t float_count) {
     if (!uniform_buf || !u.param || !values || float_count == 0u) return;
+    uint32_t n = (u.float_count > 0u && float_count > u.float_count) ? u.float_count : float_count;
     if (u.is_f32) {
-        uint32_t n = (u.float_count > 0u && float_count > u.float_count) ? u.float_count : float_count;
         memcpy((float *)uniform_buf + u.resource_index, values, (size_t)n * sizeof(float));
     } else {
-        sceGxmSetUniformDataF(uniform_buf, u.param, 0u, float_count, values);
+        sceGxmSetUniformDataF(uniform_buf, u.param, 0u, n, values);
     }
 }
 

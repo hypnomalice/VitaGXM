@@ -282,7 +282,8 @@ VgxmTexture *vgxm_texture_create(const VgxmTextureDesc *desc) {
         free(tex);
         return NULL;
     }
-    const bool swizzled = is_yuv ? false : (desc->swizzled || is_bc);
+    const bool is_pal = tex_is_paletted(desc->format);
+    const bool swizzled = is_yuv ? false : (desc->swizzled || is_bc || is_pal);
     const uint32_t mips = (is_yuv || desc->mip_levels <= 1u) ? 1u : desc->mip_levels;
     const uint32_t stride = is_yuv ? desc->width
                           : (swizzled ? next_pow2(desc->width)

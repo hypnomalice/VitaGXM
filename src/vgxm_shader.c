@@ -168,8 +168,11 @@ VgxmShader *vgxm_shader_from_cg(const char *cg_source, size_t cg_len,
     }
     uint32_t size = (uint32_t)(cg_len ? cg_len : strlen(cg_source));
     shark_type st = (stage == VGXM_STAGE_VERTEX) ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER;
+    /* Keep full IEEE FP32 precision (use_fastprecision=SHARK_DISABLE): GameCube/PS2 shaders use
+     * large world coordinates, far directional light positions (>65504), and tiny fog ranges that
+     * overflow/underflow FP16 into Inf/NaN. */
     SceGxmProgram *compiled = shark_compile_shader_extended(
-        cg_source, &size, st, SHARK_OPT_FAST, SHARK_ENABLE, SHARK_ENABLE, SHARK_ENABLE);
+        cg_source, &size, st, SHARK_OPT_FAST, SHARK_DISABLE, SHARK_DISABLE, SHARK_DISABLE);
     if (!compiled || size < VGXM_MIN_GXP_BYTES) {
         vgxm_report_error(VGXM_ERR_SHADER, "vgxm_shader_from_cg", "vitaShaRK Cg compilation failed");
         shark_clear_output();
@@ -210,6 +213,10 @@ VgxmShader *vgxm_shader_from_cg_cached(const char *cache_dir, const char *cg_sou
     snprintf(path, sizeof(path), "%s/%c_%016llx.gxp",
              cache_dir, (stage == VGXM_STAGE_VERTEX) ? 'v' : 'f', (unsigned long long)h);
     return vgxm_shader_from_cg(cg_source, len, stage, path);
+}
+
+bool vgxm_runtime_cg_available(void) {
+    return g_vgxm.initialized && g_vgxm.runtime_cg_ready;
 }
 
 static void shader_free_now(void *obj) {

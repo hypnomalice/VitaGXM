@@ -256,6 +256,9 @@ VgxmShader *vgxm_shader_from_cg(const char *cg_source, size_t cg_len,
 VgxmShader *vgxm_shader_from_cg_cached(const char *cache_dir, const char *cg_source, size_t cg_len,
                                        VgxmShaderStage stage);
 
+/** Return true if runtime Cg compilation (vitaShaRK / libshacccg.suprx) initialized cleanly. */
+bool vgxm_runtime_cg_available(void);
+
 /** Destroy a shader and unregister it from SceGxmShaderPatcher. */
 void vgxm_shader_destroy(VgxmShader *shader);
 
